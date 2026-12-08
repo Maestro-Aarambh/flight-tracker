@@ -1,27 +1,46 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import {
+    useLayoutEffect,
+    useMemo,
+    useRef,
+} from "react";
+
+import { useFrame } from "@react-three/fiber";
 
 import {
     InstancedMesh,
     Object3D,
+    DynamicDrawUsage,
+    MathUtils,
+    PerspectiveCamera,
+    Vector3,
 } from "three";
 
 import type { Flight } from "@/lib/flight";
 
 import { latLonToCartesian } from "@/lib/geo";
 import { getAircraftQuaternion } from "@/lib/orientation";
+import { predictAircraftPosition } from "@/lib/dead-reckoning";
 import { useAircraftGeometry } from "@/hooks/useAircraftGeometry";
+import { RENDER_CONFIG } from "@/lib/render-config";
+
+
+// INTERFACES
 
 interface AircraftLayerProps {
     flights: Flight[];
 }
 
-const MAX_AIRCRAFT = 10_000;
 
-const AIRCRAFT_SIZE = 0.045;
+// CONFIGURATION
 
-const MIN_DISPLAY_ALTITUDE = 50_000;
+const CONFIG = RENDER_CONFIG.aircraft;
+
+const CAMERA_CONFIG = RENDER_CONFIG.camera;
+
+
+// AIRCRAFT LAYER
 
 export default function AircraftLayer({
     flights,
@@ -31,72 +50,202 @@ export default function AircraftLayer({
 
     const geometry = useAircraftGeometry();
 
+    // Reusable transformation object
+    const dummy = useMemo(
+        () => new Object3D(),
+        []
+    );
+
+    // Reusable camera-space vector
+    const cameraSpacePosition = useMemo(
+        () => new Vector3(),
+        []
+    );
+
+
+    // GPU BUFFER CONFIGURATION
+
     useLayoutEffect(() => {
         const mesh = meshRef.current;
 
         if (!mesh) return;
 
-        const dummy = new Object3D();
+        mesh.instanceMatrix.setUsage(
+            DynamicDrawUsage
+        );
+
+    }, [geometry]);
+
+
+    // REAL-TIME RENDERING LOOP
+
+    useFrame(({ camera, size }) => {
+
+        const mesh = meshRef.current;
+
+        if (!mesh) return;
+
+        if (!(camera instanceof PerspectiveCamera)) {
+            return;
+        }
+
+        if (size.height <= 0) return;
+
+        const currentTimeSeconds = Date.now() / 1000;
 
         const count = Math.min(
             flights.length,
-            MAX_AIRCRAFT
+            CONFIG.maxInstances
         );
 
+
+        // CAMERA PROJECTION
+
+        const fovRadians = MathUtils.degToRad(
+            camera.getEffectiveFOV()
+        );
+
+        const projectionFactor =
+            2 * Math.tan(fovRadians / 2);
+
+
+        // ZOOM-DEPENDENT AIRCRAFT SIZE
+
+        const cameraDistance =
+            camera.position.length();
+
+        const zoomRatio = MathUtils.clamp(
+            (
+                CAMERA_CONFIG.maxDistance -
+                cameraDistance
+            ) /
+            (
+                CAMERA_CONFIG.maxDistance -
+                CAMERA_CONFIG.minDistance
+            ),
+            0,
+            1
+        );
+
+        const targetPixelSize = MathUtils.lerp(
+            CONFIG.minPixelSize,
+            CONFIG.maxPixelSize,
+            Math.pow(zoomRatio, 3)
+        );
+
+
+        // UPDATE AIRCRAFT INSTANCES
+
         for (let i = 0; i < count; i++) {
+
             const flight = flights[i];
 
-            // Calculate display altitude
-            const altitude = Math.max(
-                flight.geoAltitudeMeters ??
-                flight.baroAltitudeMeters ??
-                0,
-                MIN_DISPLAY_ALTITUDE
+
+            // DEAD RECKONING
+
+            const predicted = predictAircraftPosition(
+                flight,
+                currentTimeSeconds
             );
 
-            // Calculate 3D position
+
+            // DISPLAY ALTITUDE
+
+            const altitude = Math.max(
+                predicted.altitude,
+                CONFIG.minDisplayAltitudeMeters
+            );
+
+
+            // GEOGRAPHIC POSITION
+
             const position = latLonToCartesian(
-                flight.latitude,
-                flight.longitude,
+                predicted.latitude,
+                predicted.longitude,
                 altitude
             );
 
             dummy.position.set(...position);
 
-            // Calculate geographic orientation
+
+            // AIRCRAFT ORIENTATION
+
             dummy.quaternion.copy(
-    getAircraftQuaternion(
-        flight.latitude,
-        flight.longitude,
-        0
-    )
-);
+                getAircraftQuaternion(
+                    predicted.latitude,
+                    predicted.longitude,
+                    flight.trueTrackDegrees ?? 0
+                )
+            );
 
-            // Apply aircraft size
-            dummy.scale.setScalar(AIRCRAFT_SIZE);
 
-            // Compose transformation matrix
+            // CAMERA-SPACE POSITION
+
+            cameraSpacePosition
+                .copy(dummy.position)
+                .applyMatrix4(
+                    camera.matrixWorldInverse
+                );
+
+            const depth = Math.max(
+                -cameraSpacePosition.z,
+                camera.near
+            );
+
+
+            // SCREEN-SPACE SCALING
+
+            const visibleHeight =
+                depth * projectionFactor;
+
+            const worldScale =
+                (targetPixelSize / size.height) *
+                visibleHeight;
+
+            const aircraftScale = MathUtils.clamp(
+                worldScale,
+                CONFIG.minScale,
+                CONFIG.maxScale
+            );
+
+            dummy.scale.setScalar(aircraftScale);
+
+
+            // TRANSFORMATION MATRIX
+
             dummy.updateMatrix();
 
-            // Update individual aircraft instance
-            mesh.setMatrixAt(i, dummy.matrix);
+            mesh.setMatrixAt(
+                i,
+                dummy.matrix
+            );
         }
+
+
+        // GPU BUFFER UPDATE
 
         mesh.count = count;
 
         mesh.instanceMatrix.needsUpdate = true;
+    });
 
-        mesh.computeBoundingSphere();
 
-    }, [flights, geometry]);
+    // RENDER
 
     return (
         <instancedMesh
             ref={meshRef}
-            args={[geometry, undefined, MAX_AIRCRAFT]}
+            args={[
+                geometry,
+                undefined,
+                CONFIG.maxInstances,
+            ]}
             count={0}
+            frustumCulled={false}
         >
-            <meshBasicMaterial color="#38d9ff" />
+            <meshBasicMaterial
+                color={CONFIG.color}
+            />
         </instancedMesh>
     );
 }

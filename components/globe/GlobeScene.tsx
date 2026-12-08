@@ -1,11 +1,17 @@
-import { useEffect } from "react";
-import { OrbitControls } from "@react-three/drei";
+"use client";
+
+import { Suspense, useEffect } from "react";
 
 import Earth from "./Earth";
-import { useFlights } from "@/hooks/useFlights";
 import AircraftLayer from "./AircraftLayer";
-import { Suspense } from "react";
+import CameraController from "./CameraController";
+
+import { useFlights } from "@/hooks/useFlights";
+
 export default function GlobeScene() {
+
+    // LIVE AIRCRAFT DATA
+
     const {
         flights,
         snapshotTime,
@@ -17,6 +23,9 @@ export default function GlobeScene() {
         widthKm: 700,
         heightKm: 600,
     });
+
+
+    // DEVELOPMENT LOGGING
 
     useEffect(() => {
         console.log("Flight snapshot:", snapshotTime);
@@ -31,13 +40,27 @@ export default function GlobeScene() {
                 latitude: flight.latitude,
                 longitude: flight.longitude,
                 altitude: flight.baroAltitudeMeters,
+                track: flight.trueTrackDegrees,
+                velocity: flight.velocityMps,
             }))
         );
+
     }, [flights, snapshotTime, loading, error]);
+
+
+    // SCENE
 
     return (
         <>
-            <color attach="background" args={["#030407"]} />
+            {/* Background */}
+
+            <color
+                attach="background"
+                args={["#030407"]}
+            />
+
+
+            {/* Lighting */}
 
             <ambientLight intensity={1.2} />
 
@@ -46,19 +69,22 @@ export default function GlobeScene() {
                 intensity={1.5}
             />
 
+
+            {/* Digital Earth */}
+
             <Earth />
-<Suspense fallback={null}>
-    <AircraftLayer flights={flights} />
-</Suspense>
-            <OrbitControls
-                enablePan={false}
-                enableZoom={true}
-                enableRotate={true}
-                enableDamping={true}
-                dampingFactor={0.08}
-                minDistance={5.5}
-                maxDistance={30}
-            />
+
+
+            {/* Live aircraft */}
+
+            <Suspense fallback={null}>
+                <AircraftLayer flights={flights} />
+            </Suspense>
+
+
+            {/* Adaptive camera controls */}
+
+            <CameraController />
         </>
     );
 }
