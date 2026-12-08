@@ -1,51 +1,25 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense } from "react";
 
 import Earth from "./Earth";
 import AircraftLayer from "./AircraftLayer";
 import CameraController from "./CameraController";
+import PerformanceMonitor from "./PerformanceMonitor";
 
 import { useFlights } from "@/hooks/useFlights";
+
 
 export default function GlobeScene() {
 
     // LIVE AIRCRAFT DATA
 
-    const {
-        flights,
-        snapshotTime,
-        loading,
-        error,
-    } = useFlights({
+    const { flights } = useFlights({
         longitude: 81,
         latitude: 28.5,
         widthKm: 700,
         heightKm: 600,
     });
-
-
-    // DEVELOPMENT LOGGING
-
-    useEffect(() => {
-        console.log("Flight snapshot:", snapshotTime);
-        console.log("Aircraft count:", flights.length);
-        console.log("Loading:", loading);
-        console.log("Error:", error);
-
-        console.table(
-            flights.map((flight) => ({
-                icao24: flight.icao24,
-                callsign: flight.callsign,
-                latitude: flight.latitude,
-                longitude: flight.longitude,
-                altitude: flight.baroAltitudeMeters,
-                track: flight.trueTrackDegrees,
-                velocity: flight.velocityMps,
-            }))
-        );
-
-    }, [flights, snapshotTime, loading, error]);
 
 
     // SCENE
@@ -85,6 +59,15 @@ export default function GlobeScene() {
             {/* Adaptive camera controls */}
 
             <CameraController />
+
+
+            {/* Development performance monitor */}
+
+            {process.env.NEXT_PUBLIC_ENABLE_PERF_MONITOR === "true" && (
+                <PerformanceMonitor
+                    aircraftCount={flights.length}
+                />
+            )}
         </>
     );
 }

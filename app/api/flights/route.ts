@@ -1,9 +1,17 @@
-import { NextRequest, NextResponse } from "next/server";
+import {
+    connection,
+    NextRequest,
+    NextResponse,
+} from "next/server";
 
 import { FlightQuerySchema } from "@/server/schemas/flight-query";
 import { getFlightsInArea } from "@/server/services/flight-cache";
 
 export async function GET(request: NextRequest) {
+
+    // Ensure request-time execution
+    await connection();
+
     try {
         const params = request.nextUrl.searchParams;
 
@@ -14,9 +22,12 @@ export async function GET(request: NextRequest) {
             heightKm: params.get("heightKm"),
         };
 
+        // Check missing query parameters
         if (
             Object.values(rawQuery).some(
-                (value) => value === null || value.trim() === ""
+                (value) =>
+                    value === null ||
+                    value.trim() === ""
             )
         ) {
             return NextResponse.json(
@@ -28,7 +39,9 @@ export async function GET(request: NextRequest) {
             );
         }
 
-        const validation = FlightQuerySchema.safeParse(rawQuery);
+        // Validate geographic parameters
+        const validation =
+            FlightQuerySchema.safeParse(rawQuery);
 
         if (!validation.success) {
             return NextResponse.json(
@@ -41,7 +54,10 @@ export async function GET(request: NextRequest) {
             );
         }
 
-        const snapshot = await getFlightsInArea(validation.data);
+        // Retrieve aircraft from Redis
+        const snapshot = await getFlightsInArea(
+            validation.data
+        );
 
         if (snapshot === null) {
             return NextResponse.json(
@@ -49,10 +65,16 @@ export async function GET(request: NextRequest) {
                     success: false,
                     error: "Flight snapshot unavailable",
                 },
-                { status: 503 }
+                {
+                    status: 503,
+                    headers: {
+                        "Cache-Control": "no-store",
+                    },
+                }
             );
         }
 
+        // Return aircraft data
         return NextResponse.json(
             {
                 success: true,
@@ -76,7 +98,12 @@ export async function GET(request: NextRequest) {
                 success: false,
                 error: "Internal server error",
             },
-            { status: 500 }
+            {
+                status: 500,
+                headers: {
+                    "Cache-Control": "no-store",
+                },
+            }
         );
     }
 }

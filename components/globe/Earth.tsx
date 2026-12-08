@@ -40,7 +40,7 @@ export default function Earth() {
 
                 globe
                     .hexPolygonsData(countries.features)
-                    .hexPolygonResolution(3)
+                    .hexPolygonResolution(4)
                     .hexPolygonMargin(0.65)
                     .hexPolygonUseDots(true)
                     .hexPolygonColor(() => "#8495c9")
