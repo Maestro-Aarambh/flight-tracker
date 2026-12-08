@@ -1,16 +1,25 @@
 import { redis } from "../config/redis";
+import { z } from "zod";
 
 import {
   FlightSchema,
   type Flight,
   type FlightSnapshot,
 } from "../../lib/flight";
-import { z } from "zod";
+
+// ==========================================
+// CONSTANTS
+// ==========================================
 
 const zodAircraftIds = z.array(z.string());
+
 const SNAPSHOT_TTL_SECONDS = 180;
 
 const LATEST_SNAPSHOT_KEY = "flights:latest";
+
+// ==========================================
+// KEY GENERATION
+// ==========================================
 
 function getSnapshotKeys(snapshotId: string) {
   return {
@@ -121,7 +130,9 @@ export async function getFlightsInArea(
     "km"
   );
 
-  const aircraftIds = zodAircraftIds.parse(searchResults);
+  const aircraftIds = zodAircraftIds.parse(
+    searchResults
+  );
 
   const flights: Flight[] = [];
 
@@ -157,5 +168,57 @@ export async function getFlightsInArea(
   return {
     snapshotTime: Number(snapshotId),
     flights,
+  };
+}
+
+// ==========================================
+// STATISTICS OPERATIONS
+// ==========================================
+
+export async function getFlightCacheStats() {
+  const snapshotId = await redis.get(
+    LATEST_SNAPSHOT_KEY
+  );
+
+  if (snapshotId === null) {
+    return null;
+  }
+
+  const keys = getSnapshotKeys(snapshotId);
+
+  const [
+    aircraftCount,
+    indexedAircraftCount,
+    ttlSeconds,
+  ] = await Promise.all([
+    redis.hlen(keys.data),
+    redis.zcard(keys.geo),
+    redis.ttl(LATEST_SNAPSHOT_KEY),
+  ]);
+
+  const currentSnapshotId = await redis.get(
+    LATEST_SNAPSHOT_KEY
+  );
+
+  if (
+    currentSnapshotId !== snapshotId ||
+    ttlSeconds <= 0
+  ) {
+    return null;
+  }
+
+  const snapshotTime = Number(snapshotId);
+
+  const snapshotAgeSeconds = Math.max(
+    0,
+    Math.floor(Date.now() / 1000) - snapshotTime
+  );
+
+  return {
+    snapshotTime,
+    snapshotAgeSeconds,
+    aircraftCount,
+    indexedAircraftCount,
+    ttlSeconds,
   };
 }
