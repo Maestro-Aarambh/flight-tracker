@@ -1,33 +1,64 @@
-import { NextResponse } from "next/server";
-import { redis } from "@/server/config/redis";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function GET() {
-    const startTime = performance.now();
+import { FlightQuerySchema } from "@/server/schemas/flight-query";
+import { getFlightsInArea } from "@/server/services/flight-cache";
 
+export async function GET(request: NextRequest) {
     try {
-        const response = await redis.ping();
+        const params = request.nextUrl.searchParams;
 
-        const latencyMs = Number(
-            (performance.now() - startTime).toFixed(2)
-        );
+        const rawQuery = {
+            longitude: params.get("longitude"),
+            latitude: params.get("latitude"),
+            widthKm: params.get("widthKm"),
+            heightKm: params.get("heightKm"),
+        };
 
-        if (response !== "PONG") {
-            throw new Error("Unexpected Redis response");
+        if (
+            Object.values(rawQuery).some(
+                (value) => value === null || value.trim() === ""
+            )
+        ) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "Missing required query parameters",
+                },
+                { status: 400 }
+            );
+        }
+
+        const validation = FlightQuerySchema.safeParse(rawQuery);
+
+        if (!validation.success) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "Invalid geographic parameters",
+                    details: validation.error.issues,
+                },
+                { status: 400 }
+            );
+        }
+
+        const snapshot = await getFlightsInArea(validation.data);
+
+        if (snapshot === null) {
+            return NextResponse.json(
+                {
+                    success: false,
+                    error: "Flight snapshot unavailable",
+                },
+                { status: 503 }
+            );
         }
 
         return NextResponse.json(
             {
-                status: "healthy",
-                timestamp: new Date().toISOString(),
-                services: {
-                    api: {
-                        status: "up",
-                    },
-                    redis: {
-                        status: "up",
-                        latencyMs,
-                    },
-                },
+                success: true,
+                snapshotTime: snapshot.snapshotTime,
+                count: snapshot.flights.length,
+                flights: snapshot.flights,
             },
             {
                 status: 200,
@@ -36,28 +67,16 @@ export async function GET() {
                 },
             }
         );
+
     } catch (error) {
-        console.error("Health check failed:", error);
+        console.error("Flight API error:", error);
 
         return NextResponse.json(
             {
-                status: "unhealthy",
-                timestamp: new Date().toISOString(),
-                services: {
-                    api: {
-                        status: "up",
-                    },
-                    redis: {
-                        status: "down",
-                    },
-                },
+                success: false,
+                error: "Internal server error",
             },
-            {
-                status: 503,
-                headers: {
-                    "Cache-Control": "no-store",
-                },
-            }
+            { status: 500 }
         );
     }
 }
