@@ -8,6 +8,10 @@ import {
     aircraftRenderStats,
 } from "@/lib/render-stats";
 
+import {
+    INSTANCE_MATRIX_BYTES,
+} from "@/lib/instance-buffer";
+
 
 // CONFIGURATION
 
@@ -24,269 +28,436 @@ interface PerformanceMonitorProps {
 // PERFORMANCE MONITOR
 
 export default function PerformanceMonitor({
-
     aircraftCount,
-
 }: PerformanceMonitorProps) {
 
 
-    // FRAME TIME SAMPLES
+    // FRAME TIMING SAMPLES
 
-    const frameTimesRef = useRef<number[]>([]);
+    const frameTimesRef =
+        useRef<number[]>([]);
 
 
     // LAST REPORT TIMESTAMP
 
-    const lastReportTimeRef =
+    const lastReportRef =
         useRef<number>(0);
 
 
-    // FRAME MONITORING
+    // ACCUMULATED LOD TRANSITIONS
+
+    const lodTransitionsRef =
+        useRef<number>(0);
+
+
+    // ACCUMULATED MATRIX TRANSFER STATISTICS
+
+    const matrixUploadBytesRef =
+        useRef<number>(0);
+
+    const matrixFullUploadBytesRef =
+        useRef<number>(0);
+
+
+    // PERFORMANCE MONITORING LOOP
 
     useFrame(({ gl, camera }, delta) => {
 
-
-        const currentTime = performance.now();
+        const currentTime =
+            performance.now();
 
 
         // INITIALIZE REPORT TIMESTAMP
 
-        if (lastReportTimeRef.current === 0) {
+        if (lastReportRef.current === 0) {
 
-            lastReportTimeRef.current =
+            lastReportRef.current =
                 currentTime;
 
             return;
-
         }
 
 
-        // CONVERT FRAME INTERVAL TO MILLISECONDS
+        // RECORD FRAME INTERVAL
 
-        const frameTimeMs = delta * 1000;
-
-
-        // STORE VALID FRAME SAMPLES
+        const frameTimeMs =
+            delta * 1000;
 
         if (
-
-            Number.isFinite(frameTimeMs) &&
-
-            frameTimeMs > 0
-
+            !Number.isFinite(frameTimeMs) ||
+            frameTimeMs <= 0
         ) {
-
-            frameTimesRef.current.push(
-                frameTimeMs
-            );
-
+            return;
         }
+
+        frameTimesRef.current.push(
+            frameTimeMs
+        );
+
+
+        // ACCUMULATE LOD TRANSITIONS
+
+        lodTransitionsRef.current +=
+            aircraftRenderStats.lodTransitionCount;
+
+
+        // ACCUMULATE MATRIX UPLOAD BYTES
+
+        matrixUploadBytesRef.current +=
+            aircraftRenderStats.matrixUploadBytes;
+
+        matrixFullUploadBytesRef.current +=
+            aircraftRenderStats.matrixFullUploadBytes;
 
 
         // CHECK REPORT INTERVAL
 
-        const elapsedTime =
-
+        const elapsedSinceReport =
             currentTime -
-            lastReportTimeRef.current;
+            lastReportRef.current;
 
-
-        if (elapsedTime < REPORT_INTERVAL_MS) {
-
+        if (
+            elapsedSinceReport <
+            REPORT_INTERVAL_MS
+        ) {
             return;
-
         }
 
 
-        // CURRENT FRAME SAMPLES
+        // FRAME SAMPLES
 
         const frameTimes =
             frameTimesRef.current;
 
+        const sampleCount =
+            frameTimes.length;
 
-        if (frameTimes.length === 0) {
-
-            lastReportTimeRef.current =
-                currentTime;
-
+        if (sampleCount === 0) {
             return;
-
         }
 
 
-        // SORT FRAME INTERVALS
+        // CALCULATE FRAME TIMINGS
 
-        const sortedFrameTimes =
+        let totalFrameTime = 0;
 
-            [...frameTimes].sort(
-                (a, b) => a - b
+        let minFrameTime = Infinity;
+
+        let maxFrameTime = 0;
+
+        for (const time of frameTimes) {
+
+            totalFrameTime += time;
+
+            minFrameTime = Math.min(
+                minFrameTime,
+                time
             );
 
-
-        // AVERAGE FRAME INTERVAL
-
-        const totalFrameTime =
-            frameTimes.reduce(
-
-                (sum, frameTime) =>
-                    sum + frameTime,
-
-                0
-
+            maxFrameTime = Math.max(
+                maxFrameTime,
+                time
             );
+        }
 
 
-        const averageFrameTimeMs =
+        // AVERAGE FRAME TIME
 
-            totalFrameTime /
-            frameTimes.length;
+        const averageFrameTime =
+            totalFrameTime / sampleCount;
 
 
         // AVERAGE FPS
 
         const averageFPS =
+            1000 / averageFrameTime;
 
-            1000 / averageFrameTimeMs;
 
+        // P95 FRAME TIME
 
-        // P95 FRAME INTERVAL
+        const sortedFrameTimes =
+            [...frameTimes].sort(
+                (a, b) => a - b
+            );
 
-        const p95Index = Math.min(
-
-            sortedFrameTimes.length - 1,
-
-            Math.ceil(
-                sortedFrameTimes.length * 0.95
-            ) - 1
-
+        const p95Index = Math.max(
+            0,
+            Math.ceil(sampleCount * 0.95) - 1
         );
 
-
-        const p95FrameTimeMs =
+        const p95FrameTime =
             sortedFrameTimes[p95Index];
 
 
-        // MINIMUM AND MAXIMUM FRAME INTERVALS
+        // AIRCRAFT RENDER STATISTICS
 
-        const minFrameTimeMs =
-            sortedFrameTimes[0];
+        const {
+            fetchedAircraftCount,
 
-        const maxFrameTimeMs =
-            sortedFrameTimes[
-                sortedFrameTimes.length - 1
-            ];
+            occlusionCulledCount,
+            frustumCulledCount,
+            capacityCulledCount,
+
+            renderedAircraftCount,
+
+            lowPolyAircraftCount,
+            detailedAircraftCount,
+
+            lodTransitionCount,
+
+            aircraftTriangleCount,
+            aircraftTrianglesWithoutLOD,
+            lodTrianglesSaved,
+
+            lowPolyMatrixUploadBytes,
+            detailedMatrixUploadBytes,
+
+            matrixUploadBytes,
+            matrixFullUploadBytes,
+            matrixUploadBytesSaved,
+
+            matrixAllocatedBytes,
+
+            partialMatrixUploadEnabled,
+
+        } = aircraftRenderStats;
 
 
-        // CAMERA DISTANCE
+        // VISIBILITY STATISTICS
+
+        const totalVisibilityCulled =
+            occlusionCulledCount +
+            frustumCulledCount;
+
+
+        const cullingEfficiency =
+            fetchedAircraftCount > 0
+
+                ? (
+                    totalVisibilityCulled /
+                    fetchedAircraftCount
+                ) * 100
+
+                : 0;
+
+
+        const renderedPercentage =
+            fetchedAircraftCount > 0
+
+                ? (
+                    renderedAircraftCount /
+                    fetchedAircraftCount
+                ) * 100
+
+                : 0;
+
+
+        // VISIBILITY COUNTER VALIDATION
+
+        const countersValid =
+
+            fetchedAircraftCount ===
+
+            renderedAircraftCount +
+            occlusionCulledCount +
+            frustumCulledCount +
+            capacityCulledCount;
+
+
+        // LOD COUNTER VALIDATION
+
+        const lodCountersValid =
+
+            lowPolyAircraftCount +
+            detailedAircraftCount ===
+
+            renderedAircraftCount;
+
+
+        // LOD DISTRIBUTION
+
+        const lowPolyPercentage =
+            renderedAircraftCount > 0
+
+                ? (
+                    lowPolyAircraftCount /
+                    renderedAircraftCount
+                ) * 100
+
+                : 0;
+
+
+        const detailedPercentage =
+            renderedAircraftCount > 0
+
+                ? (
+                    detailedAircraftCount /
+                    renderedAircraftCount
+                ) * 100
+
+                : 0;
+
+
+        // LOD TRIANGLE REDUCTION
+
+        const lodTriangleReduction =
+            aircraftTrianglesWithoutLOD > 0
+
+                ? (
+                    lodTrianglesSaved /
+                    aircraftTrianglesWithoutLOD
+                ) * 100
+
+                : 0;
+
+
+        // TRIANGLE COUNTER VALIDATION
+
+        const triangleCountersValid =
+
+            aircraftTriangleCount +
+            lodTrianglesSaved ===
+
+            aircraftTrianglesWithoutLOD;
+
+
+        // MATRIX UPLOAD REDUCTION
+
+        const matrixUploadReduction =
+            matrixFullUploadBytes > 0
+
+                ? (
+                    matrixUploadBytesSaved /
+                    matrixFullUploadBytes
+                ) * 100
+
+                : 0;
+
+
+        // VALIDATE MATRIX ACCOUNTING
+
+        const expectedMatrixUploadBytes =
+            partialMatrixUploadEnabled
+
+                ? renderedAircraftCount *
+                    INSTANCE_MATRIX_BYTES
+
+                : matrixFullUploadBytes;
+
+
+        const matrixCountersValid =
+
+            lowPolyMatrixUploadBytes +
+            detailedMatrixUploadBytes ===
+            matrixUploadBytes
+
+            &&
+
+            matrixUploadBytes +
+            matrixUploadBytesSaved ===
+            matrixFullUploadBytes
+
+            &&
+
+            matrixUploadBytes ===
+            expectedMatrixUploadBytes
+
+            &&
+
+            matrixUploadBytes >= 0
+
+            &&
+
+            matrixUploadBytesSaved >= 0
+
+            &&
+
+            matrixFullUploadBytes <=
+            matrixAllocatedBytes;
+
+
+        // INTERVAL TRANSFER STATISTICS
+
+        const intervalUploadBytes =
+            matrixUploadBytesRef.current;
+
+        const intervalFullUploadBytes =
+            matrixFullUploadBytesRef.current;
+
+        const intervalBytesSaved =
+            intervalFullUploadBytes -
+            intervalUploadBytes;
+
+
+        const intervalSeconds =
+            elapsedSinceReport / 1000;
+
+
+        // ESTIMATED BANDWIDTH
+        //
+        // Decimal MB: 1 MB = 1,000,000 bytes
+
+        const estimatedMatrixUploadMBps =
+            intervalUploadBytes /
+            intervalSeconds /
+            1_000_000;
+
+
+        const estimatedFullUploadMBps =
+            intervalFullUploadBytes /
+            intervalSeconds /
+            1_000_000;
+
+
+        const estimatedMatrixSavedMBps =
+            intervalBytesSaved /
+            intervalSeconds /
+            1_000_000;
+
+
+        const intervalUploadReduction =
+            intervalFullUploadBytes > 0
+
+                ? (
+                    intervalBytesSaved /
+                    intervalFullUploadBytes
+                ) * 100
+
+                : 0;
+
+
+        // CAMERA STATISTICS
 
         const cameraDistance =
             camera.position.length();
 
 
-        // THREE.JS RENDERER STATISTICS
+        // WEBGL STATISTICS
 
-        const renderInfo = gl.info.render;
+        const renderInfo =
+            gl.info.render;
 
-        const memoryInfo = gl.info.memory;
-
-
-        // AIRCRAFT RENDERING STATISTICS
-
-        const {
-
-            fetchedAircraftCount,
-
-            occlusionCulledCount,
-
-            frustumCulledCount,
-
-            renderedAircraftCount,
-
-            capacityCulledCount,
-
-        } = aircraftRenderStats;
-
-
-        // TOTAL VISIBILITY CULLING
-
-        const totalVisibilityCulled =
-
-            occlusionCulledCount +
-
-            frustumCulledCount;
-
-
-        // CULLING EFFICIENCY
-
-        const cullingEfficiency =
-
-            fetchedAircraftCount > 0
-
-                ? (
-
-                    totalVisibilityCulled /
-
-                    fetchedAircraftCount
-
-                ) * 100
-
-                : 0;
-
-
-        // RENDERED AIRCRAFT PERCENTAGE
-
-        const renderedPercentage =
-
-            fetchedAircraftCount > 0
-
-                ? (
-
-                    renderedAircraftCount /
-
-                    fetchedAircraftCount
-
-                ) * 100
-
-                : 0;
-
-
-        // VERIFY AIRCRAFT COUNT INVARIANT
-
-        const accountedAircraftCount =
-
-            renderedAircraftCount +
-
-            occlusionCulledCount +
-
-            frustumCulledCount +
-
-            capacityCulledCount;
-
-
-        const countersValid =
-
-            accountedAircraftCount ===
-            fetchedAircraftCount;
+        const memoryInfo =
+            gl.info.memory;
 
 
         // PERFORMANCE REPORT
 
         console.groupCollapsed(
-
-            `[Performance] ${
-                averageFPS.toFixed(1)
-            } FPS`
-
+            `[Performance] ${averageFPS.toFixed(1)} FPS`
         );
 
 
         console.table({
 
-            // AIRCRAFT STATISTICS
+            // AIRCRAFT DATA
 
             aircraftCount,
 
             fetchedAircraftCount,
+
+
+            // VISIBILITY CULLING
 
             occlusionCulledCount,
 
@@ -307,7 +478,90 @@ export default function PerformanceMonitor({
             countersValid,
 
 
-            // CAMERA STATISTICS
+            // LEVEL OF DETAIL
+
+            lowPolyAircraftCount,
+
+            detailedAircraftCount,
+
+            lowPolyPercentage:
+                `${lowPolyPercentage.toFixed(2)}%`,
+
+            detailedPercentage:
+                `${detailedPercentage.toFixed(2)}%`,
+
+            lodTransitionCount,
+
+            lodTransitionsInInterval:
+                lodTransitionsRef.current,
+
+            lodCountersValid,
+
+
+            // AIRCRAFT GEOMETRY
+
+            aircraftTriangleCount,
+
+            aircraftTrianglesWithoutLOD,
+
+            lodTrianglesSaved,
+
+            lodTriangleReduction:
+                `${lodTriangleReduction.toFixed(2)}%`,
+
+            triangleCountersValid,
+
+
+            // INSTANCE BUFFER UPLOADS
+
+            partialMatrixUploadEnabled,
+
+            matrixAllocatedBytes,
+
+            lowPolyMatrixUploadBytes,
+
+            detailedMatrixUploadBytes,
+
+            matrixUploadBytes,
+
+            matrixFullUploadBytes,
+
+            matrixUploadBytesSaved,
+
+            matrixUploadReduction:
+                `${matrixUploadReduction.toFixed(2)}%`,
+
+            matrixCountersValid,
+
+
+            // INTERVAL BUFFER TRANSFERS
+
+            matrixUploadedMBInInterval:
+                (
+                    intervalUploadBytes /
+                    1_000_000
+                ).toFixed(2),
+
+            matrixSavedMBInInterval:
+                (
+                    intervalBytesSaved /
+                    1_000_000
+                ).toFixed(2),
+
+            estimatedMatrixUploadMBps:
+                estimatedMatrixUploadMBps.toFixed(2),
+
+            estimatedFullUploadMBps:
+                estimatedFullUploadMBps.toFixed(2),
+
+            estimatedMatrixSavedMBps:
+                estimatedMatrixSavedMBps.toFixed(2),
+
+            intervalUploadReduction:
+                `${intervalUploadReduction.toFixed(2)}%`,
+
+
+            // CAMERA
 
             cameraDistance:
                 cameraDistance.toFixed(3),
@@ -315,26 +569,25 @@ export default function PerformanceMonitor({
 
             // FRAME PERFORMANCE
 
-            samples:
-                frameTimes.length,
+            samples: sampleCount,
 
             averageFPS:
                 averageFPS.toFixed(2),
 
             averageFrameTimeMs:
-                averageFrameTimeMs.toFixed(2),
+                averageFrameTime.toFixed(2),
 
             p95FrameTimeMs:
-                p95FrameTimeMs.toFixed(2),
+                p95FrameTime.toFixed(2),
 
             minFrameTimeMs:
-                minFrameTimeMs.toFixed(2),
+                minFrameTime.toFixed(2),
 
             maxFrameTimeMs:
-                maxFrameTimeMs.toFixed(2),
+                maxFrameTime.toFixed(2),
 
 
-            // GPU RENDERING WORKLOAD
+            // GPU GEOMETRY WORKLOAD
 
             drawCalls:
                 renderInfo.calls,
@@ -349,7 +602,7 @@ export default function PerformanceMonitor({
                 renderInfo.lines,
 
 
-            // RENDERER RESOURCES
+            // GPU RESOURCE COUNTS
 
             geometries:
                 memoryInfo.geometries,
@@ -357,28 +610,45 @@ export default function PerformanceMonitor({
             textures:
                 memoryInfo.textures,
 
+
+            // DISPLAY CONFIGURATION
+
             devicePixelRatio:
                 gl.getPixelRatio(),
 
         });
 
 
-        // WARN ABOUT INVALID COUNTERS
+        // VALIDATE COUNTERS
 
         if (!countersValid) {
 
             console.warn(
+                "[Performance] Visibility counter mismatch"
+            );
 
-                "[Performance] Aircraft counter mismatch",
+        }
 
-                {
+        if (!lodCountersValid) {
 
-                    fetchedAircraftCount,
+            console.warn(
+                "[Performance] LOD counter mismatch"
+            );
 
-                    accountedAircraftCount,
+        }
 
-                }
+        if (!triangleCountersValid) {
 
+            console.warn(
+                "[Performance] Triangle counter mismatch"
+            );
+
+        }
+
+        if (!matrixCountersValid) {
+
+            console.warn(
+                "[Performance] Matrix buffer counter mismatch"
             );
 
         }
@@ -387,12 +657,17 @@ export default function PerformanceMonitor({
         console.groupEnd();
 
 
-        // RESET SAMPLES FOR NEXT REPORT
+        // RESET REPORTING STATE
 
         frameTimesRef.current.length = 0;
 
-        lastReportTimeRef.current =
-            currentTime;
+        lodTransitionsRef.current = 0;
+
+        matrixUploadBytesRef.current = 0;
+
+        matrixFullUploadBytesRef.current = 0;
+
+        lastReportRef.current = currentTime;
 
     });
 
