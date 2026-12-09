@@ -13,7 +13,7 @@ import {
 const OPENSKY_BASE_URL =
     "https://opensky-network.org/api/states/all";
 
-const REQUEST_TIMEOUT_MS = 15_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 
 
 // GEOGRAPHIC BOUNDING BOX
@@ -31,26 +31,16 @@ export interface BoundingBox {
 }
 
 
-const DEFAULT_BOUNDING_BOX: BoundingBox = {
-
-    lamin: 26,
-
-    lomin: 78,
-
-    lamax: 31,
-
-    lomax: 84,
-
-};
-
-
 // CUSTOM API ERROR
 
 export class OpenSkyApiError extends Error {
 
     constructor(
+
         public readonly status: number,
+
         public readonly retryAfterSeconds: number | null
+
     ) {
 
         super(`OpenSky API error: ${status}`);
@@ -77,11 +67,16 @@ function getRetryAfterSeconds(
     );
 
 
+    // OPENSKY SPECIFIC RATE LIMIT HEADER
+
     if (customHeader !== null) {
 
         const seconds = Number(customHeader);
 
-        if (Number.isFinite(seconds) && seconds >= 0) {
+        if (
+            Number.isFinite(seconds) &&
+            seconds >= 0
+        ) {
 
             return Math.ceil(seconds);
 
@@ -90,18 +85,27 @@ function getRetryAfterSeconds(
     }
 
 
+    // STANDARD HTTP RETRY HEADER
+
     if (standardHeader !== null) {
 
         const seconds = Number(standardHeader);
 
-        if (Number.isFinite(seconds) && seconds >= 0) {
+        if (
+            Number.isFinite(seconds) &&
+            seconds >= 0
+        ) {
 
             return Math.ceil(seconds);
 
         }
 
 
-        const retryDate = Date.parse(standardHeader);
+        // HANDLE HTTP DATE FORMAT
+
+        const retryDate = Date.parse(
+            standardHeader
+        );
 
         if (Number.isFinite(retryDate)) {
 
@@ -128,8 +132,11 @@ function getRetryAfterSeconds(
 // AUTHENTICATED REQUEST
 
 async function requestStates(
+
     url: string,
+
     token: string
+
 ): Promise<Response> {
 
     return fetch(url, {
@@ -159,27 +166,65 @@ async function requestStates(
 
 export async function fetchOpenSkyStates(
 
-    bounds: BoundingBox = DEFAULT_BOUNDING_BOX
+    bounds?: BoundingBox
 
 ): Promise<OpenSkyResponse> {
 
 
-    // BUILD REQUEST URL
+    // BUILD REQUEST PARAMETERS
 
-    const params = new URLSearchParams({
+    const params = new URLSearchParams();
 
-        lamin: String(bounds.lamin),
 
-        lomin: String(bounds.lomin),
+    // OPTIONAL REGIONAL BOUNDING BOX
 
-        lamax: String(bounds.lamax),
+    if (bounds) {
 
-        lomax: String(bounds.lomax),
+        params.set(
+            "lamin",
+            String(bounds.lamin)
+        );
 
-    });
+        params.set(
+            "lomin",
+            String(bounds.lomin)
+        );
 
-    const url =
-        `${OPENSKY_BASE_URL}?${params.toString()}`;
+        params.set(
+            "lamax",
+            String(bounds.lamax)
+        );
+
+        params.set(
+            "lomax",
+            String(bounds.lomax)
+        );
+
+    }
+
+
+    // CONSTRUCT REQUEST URL
+
+    const queryString = params.toString();
+
+    const url = queryString
+
+        ? `${OPENSKY_BASE_URL}?${queryString}`
+
+        : OPENSKY_BASE_URL;
+
+
+    // LOG INGESTION MODE
+
+    console.log(
+
+        bounds
+
+            ? "OpenSky ingestion mode: REGIONAL"
+
+            : "OpenSky ingestion mode: WORLDWIDE"
+
+    );
 
 
     // GET ACCESS TOKEN
@@ -202,12 +247,16 @@ export async function fetchOpenSkyStates(
             "OpenSky token rejected. Renewing token..."
         );
 
+
         await response.body?.cancel();
+
 
         invalidateOpenSkyAccessToken(token);
 
+
         token =
             await getOpenSkyAccessToken();
+
 
         response =
             await requestStates(url, token);
@@ -221,6 +270,7 @@ export async function fetchOpenSkyStates(
         response.headers.get(
             "X-Rate-Limit-Remaining"
         );
+
 
     if (remainingCredits !== null) {
 
@@ -238,7 +288,9 @@ export async function fetchOpenSkyStates(
         const retryAfterSeconds =
             getRetryAfterSeconds(response);
 
+
         await response.body?.cancel();
+
 
         throw new OpenSkyApiError(
 
@@ -268,8 +320,11 @@ export async function fetchOpenSkyStates(
         !Number.isFinite(data.time) ||
 
         (
+
             data.states !== null &&
+
             !Array.isArray(data.states)
+
         )
 
     ) {
@@ -279,6 +334,16 @@ export async function fetchOpenSkyStates(
         );
 
     }
+
+
+    // LOG RAW AIRCRAFT COUNT
+
+    console.log(
+
+        `OpenSky raw aircraft count: ${data.states?.length ?? 0
+        }`
+
+    );
 
 
     return data;
