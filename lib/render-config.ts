@@ -1,4 +1,5 @@
 export const RENDER_CONFIG = {
+
     aircraft: {
         maxInstances: 10_000,
 
@@ -31,4 +32,9 @@ export const RENDER_CONFIG = {
 
         fov: 45,
     },
+
+    reconciliation: {
+        correctionDurationSeconds: 2,
+    },
+
 } as const;
