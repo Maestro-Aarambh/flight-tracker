@@ -2,15 +2,31 @@
 
 export const EARTH_RADIUS = 5;
 
-export const EARTH_REAL_RADIUS_METERS = 6371000;
+export const EARTH_REAL_RADIUS_METERS =
+    6_371_000;
 
 
 // INTERFACES
 
 export interface GeographicPosition {
+
     latitude: number;
+
     longitude: number;
+
     altitude: number;
+
+}
+
+
+export interface CartesianPosition {
+
+    x: number;
+
+    y: number;
+
+    z: number;
+
 }
 
 
@@ -34,7 +50,74 @@ export function radiansToDegrees(
 }
 
 
-// GEOGRAPHIC TO CARTESIAN
+// ALLOCATION-FREE GEOGRAPHIC CONVERSION
+
+export function writeCartesianPosition<
+    T extends CartesianPosition
+>(
+
+    latitude: number,
+
+    longitude: number,
+
+    altitudeMeters: number,
+
+    target: T
+
+): T {
+
+
+    // CONVERT ANGLES
+
+    const lat = degreesToRadians(latitude);
+
+    const lon = degreesToRadians(longitude);
+
+
+    // CALCULATE SCENE RADIUS
+
+    const radius = EARTH_RADIUS * (
+
+        1 +
+
+        altitudeMeters /
+        EARTH_REAL_RADIUS_METERS
+
+    );
+
+
+    // REUSE TRIGONOMETRIC VALUES
+
+    const cosLat = Math.cos(lat);
+
+    const sinLat = Math.sin(lat);
+
+    const cosLon = Math.cos(lon);
+
+    const sinLon = Math.sin(lon);
+
+
+    // WRITE INTO EXISTING OBJECT
+
+    target.x =
+        radius * cosLat * sinLon;
+
+    target.y =
+        radius * sinLat;
+
+    target.z =
+        radius * cosLat * cosLon;
+
+
+    return target;
+
+}
+
+
+// ORIGINAL GEOGRAPHIC CONVERSION
+//
+// Preserved for compatibility with existing
+// viewport calculations and tests.
 
 export function latLonToCartesian(
 
@@ -46,6 +129,7 @@ export function latLonToCartesian(
 
 ): [number, number, number] {
 
+
     const lat = degreesToRadians(latitude);
 
     const lon = degreesToRadians(longitude);
@@ -53,31 +137,31 @@ export function latLonToCartesian(
 
     const radius = EARTH_RADIUS * (
 
-        1 + altitudeMeters /
+        1 +
+
+        altitudeMeters /
         EARTH_REAL_RADIUS_METERS
 
     );
 
 
+    const cosLat = Math.cos(lat);
+
+
     return [
 
-        radius *
-        Math.cos(lat) *
-        Math.sin(lon),
+        radius * cosLat * Math.sin(lon),
 
-        radius *
-        Math.sin(lat),
+        radius * Math.sin(lat),
 
-        radius *
-        Math.cos(lat) *
-        Math.cos(lon),
+        radius * cosLat * Math.cos(lon),
 
     ];
 
 }
 
 
-// CARTESIAN TO GEOGRAPHIC
+// INVERSE GEOGRAPHIC CONVERSION
 
 export function cartesianToLatLon(
 
@@ -89,12 +173,17 @@ export function cartesianToLatLon(
 
 ): GeographicPosition {
 
+
     const radius = Math.hypot(x, y, z);
 
 
-    // EARTH CENTER HAS NO GEOGRAPHIC COORDINATE
+    if (
 
-    if (!Number.isFinite(radius) || radius === 0) {
+        !Number.isFinite(radius) ||
+
+        radius === 0
+
+    ) {
 
         throw new Error(
             "Invalid Cartesian position"
@@ -103,15 +192,18 @@ export function cartesianToLatLon(
     }
 
 
-    // CALCULATE LATITUDE
+    // LATITUDE
 
     const latitude = radiansToDegrees(
 
         Math.asin(
 
             Math.max(
+
                 -1,
+
                 Math.min(1, y / radius)
+
             )
 
         )
@@ -119,7 +211,7 @@ export function cartesianToLatLon(
     );
 
 
-    // CALCULATE LONGITUDE
+    // LONGITUDE
 
     const longitude = radiansToDegrees(
 
@@ -128,7 +220,7 @@ export function cartesianToLatLon(
     );
 
 
-    // CALCULATE REAL-WORLD ALTITUDE
+    // ALTITUDE IN REAL-WORLD METRES
 
     const altitude = (
 

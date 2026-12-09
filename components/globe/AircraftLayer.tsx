@@ -19,14 +19,21 @@ import {
 
 import type { Flight } from "@/lib/flight";
 
-import { latLonToCartesian } from "@/lib/geo";
+import type {
+    PredictedPosition,
+} from "@/lib/dead-reckoning";
 
 import {
-    getAircraftQuaternion,
+    writeCartesianPosition,
+} from "@/lib/geo";
+
+import {
+    createAircraftOrientationContext,
+    updateAircraftQuaternion,
 } from "@/lib/orientation";
 
 import {
-    getReconciledPosition,
+    writeReconciledPosition,
 } from "@/lib/flight-reconciliation";
 
 import {
@@ -81,11 +88,8 @@ interface AircraftLayerProps {
 // AIRCRAFT LAYER
 
 export default function AircraftLayer({
-
     flights,
-
 }: AircraftLayerProps) {
-
 
     // INSTANCED MESH
 
@@ -93,7 +97,7 @@ export default function AircraftLayer({
         useRef<InstancedMesh>(null);
 
 
-    // LOAD AIRCRAFT GEOMETRY
+    // AIRCRAFT GEOMETRY
 
     const geometry =
         useAircraftGeometry();
@@ -105,33 +109,48 @@ export default function AircraftLayer({
         useFlightReconciliation(flights);
 
 
-    // REUSABLE RENDERING OBJECTS
+    // REUSABLE TRANSFORMATION OBJECT
 
     const dummy = useMemo(
-
         () => new Object3D(),
-
         []
-
     );
 
+
+    // REUSABLE GEOGRAPHIC POSITION
+
+    const predictedPosition =
+        useMemo<PredictedPosition>(
+            () => ({
+                latitude: 0,
+                longitude: 0,
+                altitude: 0,
+            }),
+            []
+        );
+
+
+    // REUSABLE CAMERA SPACE POSITION
+
     const cameraSpacePosition = useMemo(
-
         () => new Vector3(),
-
         []
-
     );
 
 
     // REUSABLE FRUSTUM CONTEXT
 
     const frustumContext = useMemo(
-
         () => createFrustumVisibilityContext(),
-
         []
+    );
 
+
+    // REUSABLE ORIENTATION CONTEXT
+
+    const orientationContext = useMemo(
+        () => createAircraftOrientationContext(),
+        []
     );
 
 
@@ -170,24 +189,15 @@ export default function AircraftLayer({
 
     useFrame(({ camera, size }) => {
 
-
         const mesh = meshRef.current;
 
-
         if (
-
             !mesh ||
-
             !(camera instanceof PerspectiveCamera) ||
-
             size.height <= 0 ||
-
             size.width <= 0
-
         ) {
-
             return;
-
         }
 
 
@@ -201,16 +211,13 @@ export default function AircraftLayer({
             aircraftMapRef.current;
 
 
-        // UPDATE CAMERA MATRICES AND FRUSTUM
+        // UPDATE CAMERA FRUSTUM
 
         if (ENABLE_FRUSTUM_CULLING) {
 
             updateCameraFrustum(
-
                 frustumContext,
-
                 camera
-
             );
 
         } else {
@@ -220,7 +227,7 @@ export default function AircraftLayer({
         }
 
 
-        // PREPARE EARTH OCCLUSION CONTEXT
+        // EARTH OCCLUSION CONTEXT
 
         const occlusionContext =
             ENABLE_OCCLUSION_CULLING
@@ -240,7 +247,6 @@ export default function AircraftLayer({
             );
 
         const projectionFactor =
-
             2 * Math.tan(fovRadians / 2);
 
 
@@ -253,36 +259,34 @@ export default function AircraftLayer({
         const zoomRatio = MathUtils.clamp(
 
             (
-
                 CAMERA_CONFIG.maxDistance -
                 cameraDistance
-
             ) /
 
             (
-
                 CAMERA_CONFIG.maxDistance -
                 CAMERA_CONFIG.minDistance
-
             ),
 
             0,
-
             1
-
         );
 
 
         const targetPixelSize =
             MathUtils.lerp(
-
                 CONFIG.minPixelSize,
-
                 CONFIG.maxPixelSize,
-
                 Math.pow(zoomRatio, 3)
-
             );
+
+
+        // PRECOMPUTE FRAME SCALING FACTOR
+
+        const pixelScaleFactor =
+            targetPixelSize /
+            size.height *
+            projectionFactor;
 
 
         // FRAME COUNTERS
@@ -300,55 +304,42 @@ export default function AircraftLayer({
 
         for (const aircraft of aircraftMap.values()) {
 
-
             const flight = aircraft.flight;
 
 
-            // PREDICT CURRENT POSITION
+            // ALLOCATION-FREE PREDICTION
+            // AND RECONCILIATION
 
-            const predicted =
-                getReconciledPosition(
-
-                    aircraft,
-
-                    currentTimeSeconds
-
-                );
+            writeReconciledPosition(
+                aircraft,
+                currentTimeSeconds,
+                predictedPosition
+            );
 
 
             // DISPLAY ALTITUDE
 
             const altitude = Math.max(
-
-                predicted.altitude,
-
+                predictedPosition.altitude,
                 CONFIG.minDisplayAltitudeMeters
-
             );
 
 
-            // GEOGRAPHIC TO CARTESIAN
+            // ALLOCATION-FREE GEOGRAPHIC
+            // TO CARTESIAN CONVERSION
 
-            const position = latLonToCartesian(
-
-                predicted.latitude,
-
-                predicted.longitude,
-
-                altitude
-
+            writeCartesianPosition(
+                predictedPosition.latitude,
+                predictedPosition.longitude,
+                altitude,
+                dummy.position
             );
-
-
-            dummy.position.set(...position);
 
 
             // CAMERA SPACE POSITION
 
             cameraSpacePosition
-
                 .copy(dummy.position)
-
                 .applyMatrix4(
                     camera.matrixWorldInverse
                 );
@@ -357,61 +348,35 @@ export default function AircraftLayer({
             // CALCULATE MODEL SCALE
 
             const depth = Math.max(
-
                 -cameraSpacePosition.z,
-
                 camera.near
-
             );
-
-
-            const visibleHeight =
-                depth * projectionFactor;
 
 
             const worldScale =
-
-                targetPixelSize /
-
-                size.height *
-
-                visibleHeight;
+                pixelScaleFactor * depth;
 
 
             const scale = MathUtils.clamp(
-
                 worldScale,
-
                 CONFIG.minScale,
-
                 CONFIG.maxScale
-
             );
 
 
-            // ACTUAL SCALED BOUNDING RADIUS
-
             const boundingRadius =
-
                 modelBoundingRadius * scale;
 
 
-            // STAGE 1 — EARTH OCCLUSION CULLING
+            // STAGE 1 — EARTH OCCLUSION
 
             if (
-
                 occlusionContext &&
-
                 isAircraftOccluded(
-
                     occlusionContext,
-
                     dummy.position,
-
                     boundingRadius
-
                 )
-
             ) {
 
                 occlusionCulledCount++;
@@ -424,19 +389,12 @@ export default function AircraftLayer({
             // STAGE 2 — FRUSTUM CULLING
 
             if (
-
                 ENABLE_FRUSTUM_CULLING &&
-
                 !isAircraftInsideFrustum(
-
                     frustumContext,
-
                     dummy.position,
-
                     boundingRadius
-
                 )
-
             ) {
 
                 frustumCulledCount++;
@@ -459,20 +417,14 @@ export default function AircraftLayer({
             }
 
 
-            // CALCULATE AIRCRAFT ORIENTATION
+            // ALLOCATION-FREE ORIENTATION
 
-            dummy.quaternion.copy(
-
-                getAircraftQuaternion(
-
-                    predicted.latitude,
-
-                    predicted.longitude,
-
-                    flight.trueTrackDegrees ?? 0
-
-                )
-
+            updateAircraftQuaternion(
+                orientationContext,
+                predictedPosition.latitude,
+                predictedPosition.longitude,
+                flight.trueTrackDegrees ?? 0,
+                dummy.quaternion
             );
 
 
@@ -487,11 +439,8 @@ export default function AircraftLayer({
 
 
             mesh.setMatrixAt(
-
                 instanceIndex,
-
                 dummy.matrix
-
             );
 
 
@@ -500,7 +449,7 @@ export default function AircraftLayer({
         }
 
 
-        // SUBMIT ONLY SURVIVING INSTANCES
+        // SUBMIT SURVIVING INSTANCES
 
         mesh.count = instanceIndex;
 
@@ -532,29 +481,18 @@ export default function AircraftLayer({
     return (
 
         <instancedMesh
-
             ref={meshRef}
-
             args={[
-
                 geometry,
-
                 undefined,
-
                 CONFIG.maxInstances,
-
             ]}
-
             count={0}
-
             frustumCulled={false}
-
         >
 
             <meshBasicMaterial
-
                 color={CONFIG.color}
-
             />
 
         </instancedMesh>

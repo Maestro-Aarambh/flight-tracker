@@ -2,6 +2,7 @@ import type { Flight } from "./flight";
 
 import {
     predictAircraftPosition,
+    writePredictedAircraftPosition,
     type PredictedPosition,
 } from "./dead-reckoning";
 
@@ -23,9 +24,7 @@ export interface PositionOffset {
 
 export interface ReconciledAircraft {
     flight: Flight;
-
     correctionOffset: PositionOffset;
-
     correctionStartedAt: number;
 }
 
@@ -37,39 +36,27 @@ function clamp(
     minimum: number,
     maximum: number
 ): number {
-
     return Math.min(
         Math.max(value, minimum),
         maximum
     );
 }
 
-
 function smoothstep(value: number): number {
-
     return value * value * (3 - 2 * value);
 }
 
-
-function normalizeLongitude(
-    longitude: number
-): number {
-
-    return ((longitude + 180) % 360 + 360) % 360 - 180;
+function normalizeLongitude(longitude: number): number {
+    return ((longitude + 180) % 360 + 360)
+        % 360 - 180;
 }
 
-
-// OBSERVATION TIMESTAMP
-
-function getObservationTime(
-    flight: Flight
-): number {
-
+function getObservationTime(flight: Flight): number {
     return flight.timePosition ?? flight.lastContact;
 }
 
 
-// INITIALIZE AIRCRAFT
+// CREATE RECONCILED AIRCRAFT
 
 export function createReconciledAircraft(
     flight: Flight,
@@ -90,67 +77,108 @@ export function createReconciledAircraft(
 }
 
 
-// CALCULATE DISPLAYED POSITION
+// ALLOCATION-FREE RECONCILIATION
+
+export function writeReconciledPosition(
+    aircraft: ReconciledAircraft,
+    currentTimeSeconds: number,
+    target: PredictedPosition
+): PredictedPosition {
+
+    // WRITE PREDICTED POSITION INTO TARGET
+
+    writePredictedAircraftPosition(
+        aircraft.flight,
+        currentTimeSeconds,
+        target
+    );
+
+
+    // CALCULATE CORRECTION PROGRESS
+
+    const progress = clamp(
+        (
+            currentTimeSeconds -
+            aircraft.correctionStartedAt
+        ) / CONFIG.correctionDurationSeconds,
+        0,
+        1
+    );
+
+
+    // CORRECTION HAS COMPLETED
+
+    if (progress >= 1) {
+
+        // Preserve the original reconciliation
+        // coordinate normalization behaviour.
+
+        target.latitude = clamp(
+            target.latitude,
+            -90,
+            90
+        );
+
+        target.longitude = normalizeLongitude(
+            target.longitude
+        );
+
+        return target;
+    }
+
+
+    // CALCULATE SMOOTH CORRECTION WEIGHT
+
+    const correctionWeight =
+        1 - smoothstep(progress);
+
+
+    // APPLY CORRECTION IN PLACE
+
+    target.latitude = clamp(
+        target.latitude +
+        aircraft.correctionOffset.latitude *
+        correctionWeight,
+        -90,
+        90
+    );
+
+    target.longitude = normalizeLongitude(
+        target.longitude +
+        aircraft.correctionOffset.longitude *
+        correctionWeight
+    );
+
+    target.altitude =
+        target.altitude +
+        aircraft.correctionOffset.altitude *
+        correctionWeight;
+
+
+    return target;
+}
+
+
+// BACKWARD-COMPATIBLE INTERFACE
 
 export function getReconciledPosition(
     aircraft: ReconciledAircraft,
     currentTimeSeconds: number
 ): PredictedPosition {
 
-    // Predict position using latest telemetry
-
-    const predicted = predictAircraftPosition(
-        aircraft.flight,
-        currentTimeSeconds
+    return writeReconciledPosition(
+        aircraft,
+        currentTimeSeconds,
+        {
+            latitude: 0,
+            longitude: 0,
+            altitude: 0,
+        }
     );
-
-
-    // Calculate correction progress
-
-    const elapsedSeconds =
-        currentTimeSeconds -
-        aircraft.correctionStartedAt;
-
-    const progress = clamp(
-        elapsedSeconds /
-        CONFIG.correctionDurationSeconds,
-        0,
-        1
-    );
-
-
-    // Gradually remove the correction offset
-
-    const correctionWeight =
-        1 - smoothstep(progress);
-
-
-    return {
-
-        latitude: clamp(
-            predicted.latitude +
-            aircraft.correctionOffset.latitude *
-            correctionWeight,
-            -90,
-            90
-        ),
-
-        longitude: normalizeLongitude(
-            predicted.longitude +
-            aircraft.correctionOffset.longitude *
-            correctionWeight
-        ),
-
-        altitude:
-            predicted.altitude +
-            aircraft.correctionOffset.altitude *
-            correctionWeight,
-
-    };
 }
 
 
-// RECONCILE UPDATED TELEMETRY
+// RECONCILE INCOMING AIRCRAFT TELEMETRY
 
 export function reconcileAircraft(
     existing: ReconciledAircraft,
@@ -158,21 +186,17 @@ export function reconcileAircraft(
     currentTimeSeconds: number
 ): ReconciledAircraft {
 
-    const existingObservation =
-        getObservationTime(existing.flight);
+    // IGNORE DUPLICATE OR OLDER OBSERVATIONS
 
-    const incomingObservation =
-        getObservationTime(incoming);
-
-
-    // Ignore older or duplicate position observations
-
-    if (incomingObservation <= existingObservation) {
+    if (
+        getObservationTime(incoming) <=
+        getObservationTime(existing.flight)
+    ) {
         return existing;
     }
 
 
-    // Find the currently displayed position
+    // CURRENTLY DISPLAYED POSITION
 
     const displayedPosition =
         getReconciledPosition(
@@ -181,7 +205,7 @@ export function reconcileAircraft(
         );
 
 
-    // Predict position using the incoming telemetry
+    // PREDICTION FROM NEW TELEMETRY
 
     const incomingPrediction =
         predictAircraftPosition(
@@ -190,52 +214,44 @@ export function reconcileAircraft(
         );
 
 
-    // Calculate correction offset
-
-    const correctionOffset: PositionOffset = {
-
-        latitude:
-            displayedPosition.latitude -
-            incomingPrediction.latitude,
-
-        longitude: normalizeLongitude(
-            displayedPosition.longitude -
-            incomingPrediction.longitude
-        ),
-
-        altitude:
-            displayedPosition.altitude -
-            incomingPrediction.altitude,
-
-    };
-
-
-    // Replace telemetry while preserving visual continuity
+    // CALCULATE CORRECTION OFFSET
 
     return {
-
         flight: incoming,
 
-        correctionOffset,
+        correctionOffset: {
 
-        correctionStartedAt: currentTimeSeconds,
+            latitude:
+                displayedPosition.latitude -
+                incomingPrediction.latitude,
 
+            longitude:
+                normalizeLongitude(
+                    displayedPosition.longitude -
+                    incomingPrediction.longitude
+                ),
+
+            altitude:
+                displayedPosition.altitude -
+                incomingPrediction.altitude,
+
+        },
+
+        correctionStartedAt:
+            currentTimeSeconds,
     };
 }
 
 
-// RECONCILE COMPLETE SNAPSHOT
+// RECONCILE COMPLETE FLIGHT SNAPSHOT
 
 export function reconcileFlightSnapshot(
     existingAircraft: ReadonlyMap<
         string,
         ReconciledAircraft
     >,
-
     incomingFlights: readonly Flight[],
-
     currentTimeSeconds: number
-
 ): Map<string, ReconciledAircraft> {
 
     const nextAircraft =
@@ -249,27 +265,25 @@ export function reconcileFlightSnapshot(
             existingAircraft.get(flight.icao24);
 
 
-        if (existing) {
+        const reconciled = existing
 
-            nextAircraft.set(
-                flight.icao24,
-                reconcileAircraft(
-                    existing,
-                    flight,
-                    currentTimeSeconds
-                )
+            ? reconcileAircraft(
+                existing,
+                flight,
+                currentTimeSeconds
+            )
+
+            : createReconciledAircraft(
+                flight,
+                currentTimeSeconds
             );
 
-        } else {
 
-            nextAircraft.set(
-                flight.icao24,
-                createReconciledAircraft(
-                    flight,
-                    currentTimeSeconds
-                )
-            );
-        }
+        nextAircraft.set(
+            flight.icao24,
+            reconciled
+        );
+
     }
 
     return nextAircraft;

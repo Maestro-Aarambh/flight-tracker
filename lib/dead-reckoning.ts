@@ -1,8 +1,18 @@
-import { Flight } from "./flight";
+import type { Flight } from "./flight";
 
-const EARTH_RADIUS_METERS = 6_371_000;
+import {
+    EARTH_REAL_RADIUS_METERS,
+    degreesToRadians,
+    radiansToDegrees,
+} from "./geo";
 
-const MAX_PREDICTION_SECONDS = 60;
+
+// CONFIGURATION
+
+export const MAX_PREDICTION_SECONDS = 60;
+
+
+// INTERFACES
 
 export interface PredictedPosition {
     latitude: number;
@@ -10,33 +20,51 @@ export interface PredictedPosition {
     altitude: number;
 }
 
-export function predictAircraftPosition(
+
+// LONGITUDE NORMALIZATION
+
+function normalizeLongitude(longitude: number): number {
+    return ((longitude + 180) % 360 + 360) % 360 - 180;
+}
+
+
+// ALLOCATION-FREE DEAD RECKONING
+
+export function writePredictedAircraftPosition(
     flight: Flight,
-    currentTimeSeconds: number
+    currentTimeSeconds: number,
+    target: PredictedPosition
 ): PredictedPosition {
+
+    // SELECT AVAILABLE ALTITUDE
 
     const altitude =
         flight.geoAltitudeMeters ??
         flight.baroAltitudeMeters ??
         0;
 
-    const originalPosition = {
-        latitude: flight.latitude,
-        longitude: flight.longitude,
-        altitude,
-    };
 
-    // Do not predict movement without sufficient data
+    // INITIALIZE TARGET
+
+    target.latitude = flight.latitude;
+    target.longitude = flight.longitude;
+    target.altitude = altitude;
+
+
+    // VALIDATE MOVEMENT DATA
+
     if (
         flight.onGround ||
         flight.velocityMps === null ||
         flight.trueTrackDegrees === null ||
         flight.timePosition === null
     ) {
-        return originalPosition;
+        return target;
     }
 
-    // Calculate elapsed time since the reported position
+
+    // CALCULATE ELAPSED TIME
+
     const elapsedSeconds = Math.min(
         Math.max(
             currentTimeSeconds - flight.timePosition,
@@ -45,58 +73,99 @@ export function predictAircraftPosition(
         MAX_PREDICTION_SECONDS
     );
 
-    // Calculate distance travelled
+
+    // DISTANCE TRAVELLED
+
     const distance =
         flight.velocityMps * elapsedSeconds;
 
-    // Convert geographic coordinates to radians
+
+    // CONVERT TO RADIANS
+
     const latitude =
-        flight.latitude * Math.PI / 180;
+        degreesToRadians(flight.latitude);
 
     const longitude =
-        flight.longitude * Math.PI / 180;
+        degreesToRadians(flight.longitude);
 
     const bearing =
-        flight.trueTrackDegrees * Math.PI / 180;
+        degreesToRadians(flight.trueTrackDegrees);
+
+
+    // ANGULAR DISTANCE
 
     const angularDistance =
-        distance / EARTH_RADIUS_METERS;
+        distance / EARTH_REAL_RADIUS_METERS;
 
-    // Calculate predicted latitude
+
+    // PRECOMPUTE TRIGONOMETRIC VALUES
+
+    const sinLatitude = Math.sin(latitude);
+    const cosLatitude = Math.cos(latitude);
+
+    const sinDistance = Math.sin(angularDistance);
+    const cosDistance = Math.cos(angularDistance);
+
+    const sinBearing = Math.sin(bearing);
+    const cosBearing = Math.cos(bearing);
+
+
+    // PREDICT LATITUDE
+
+    const latitudeTerm =
+        sinLatitude * cosDistance +
+        cosLatitude * sinDistance * cosBearing;
+
     const predictedLatitude = Math.asin(
-        Math.sin(latitude) *
-        Math.cos(angularDistance) +
-
-        Math.cos(latitude) *
-        Math.sin(angularDistance) *
-        Math.cos(bearing)
+        Math.max(-1, Math.min(1, latitudeTerm))
     );
 
-    // Calculate predicted longitude
-    const predictedLongitude =
-        longitude + Math.atan2(
-            Math.sin(bearing) *
-            Math.sin(angularDistance) *
-            Math.cos(latitude),
 
-            Math.cos(angularDistance) -
-            Math.sin(latitude) *
-            Math.sin(predictedLatitude)
+    // PREDICT LONGITUDE
+
+    const predictedLongitude =
+        longitude +
+        Math.atan2(
+            sinBearing * sinDistance * cosLatitude,
+
+            cosDistance -
+            sinLatitude * Math.sin(predictedLatitude)
         );
 
-    // Estimate altitude using vertical velocity
-    const predictedAltitude =
+
+    // WRITE INTO REUSABLE TARGET
+
+    target.latitude =
+        radiansToDegrees(predictedLatitude);
+
+    target.longitude =
+        normalizeLongitude(
+            radiansToDegrees(predictedLongitude)
+        );
+
+    target.altitude =
         altitude +
         (flight.verticalRateMps ?? 0) *
         elapsedSeconds;
 
-    return {
-        latitude: predictedLatitude * 180 / Math.PI,
+    return target;
+}
 
-        longitude:
-            ((predictedLongitude * 180 / Math.PI + 540)
-            % 360) - 180,
 
-        altitude: predictedAltitude,
-    };
+// BACKWARD-COMPATIBLE FUNCTION
+
+export function predictAircraftPosition(
+    flight: Flight,
+    currentTimeSeconds: number
+): PredictedPosition {
+
+    return writePredictedAircraftPosition(
+        flight,
+        currentTimeSeconds,
+        {
+            latitude: 0,
+            longitude: 0,
+            altitude: 0,
+        }
+    );
 }

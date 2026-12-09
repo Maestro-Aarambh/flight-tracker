@@ -4,59 +4,214 @@ import {
     Vector3,
 } from "three";
 
-import { degreesToRadians } from "./geo";
+import {
+    degreesToRadians,
+} from "./geo";
 
-export function getAircraftQuaternion(
+
+// REUSABLE ORIENTATION CONTEXT
+
+export interface AircraftOrientationContext {
+
+    up: Vector3;
+
+    east: Vector3;
+
+    north: Vector3;
+
+    forward: Vector3;
+
+    right: Vector3;
+
+    rotationMatrix: Matrix4;
+
+}
+
+
+// CREATE CONTEXT ONCE
+
+export function createAircraftOrientationContext():
+    AircraftOrientationContext {
+
+    return {
+
+        up: new Vector3(),
+
+        east: new Vector3(),
+
+        north: new Vector3(),
+
+        forward: new Vector3(),
+
+        right: new Vector3(),
+
+        rotationMatrix: new Matrix4(),
+
+    };
+
+}
+
+
+// ALLOCATION-FREE ORIENTATION CALCULATION
+
+export function updateAircraftQuaternion(
+
+    context: AircraftOrientationContext,
+
     latitude: number,
+
     longitude: number,
-    trueTrackDegrees: number
+
+    trueTrackDegrees: number,
+
+    target: Quaternion
+
 ): Quaternion {
 
+
+    // CONVERT ANGLES TO RADIANS
+
     const lat = degreesToRadians(latitude);
+
     const lon = degreesToRadians(longitude);
-    const track = degreesToRadians(trueTrackDegrees);
 
-    // Local upward direction
-    const up = new Vector3(
-        Math.cos(lat) * Math.sin(lon),
-        Math.sin(lat),
-        Math.cos(lat) * Math.cos(lon)
+    const track =
+        degreesToRadians(trueTrackDegrees);
+
+
+    // PRECOMPUTE TRIGONOMETRIC VALUES
+
+    const sinLat = Math.sin(lat);
+
+    const cosLat = Math.cos(lat);
+
+    const sinLon = Math.sin(lon);
+
+    const cosLon = Math.cos(lon);
+
+    const sinTrack = Math.sin(track);
+
+    const cosTrack = Math.cos(track);
+
+
+    // LOCAL UP VECTOR
+
+    context.up.set(
+
+        cosLat * sinLon,
+
+        sinLat,
+
+        cosLat * cosLon
+
     );
 
-    // Local east direction
-    const east = new Vector3(
-        Math.cos(lon),
+
+    // LOCAL EAST VECTOR
+
+    context.east.set(
+
+        cosLon,
+
         0,
-        -Math.sin(lon)
+
+        -sinLon
+
     );
 
-    // Local north direction
-    const north = new Vector3(
-        -Math.sin(lat) * Math.sin(lon),
-        Math.cos(lat),
-        -Math.sin(lat) * Math.cos(lon)
+
+    // LOCAL NORTH VECTOR
+
+    context.north.set(
+
+        -sinLat * sinLon,
+
+        cosLat,
+
+        -sinLat * cosLon
+
     );
 
-    // Direction of aircraft movement
-    const forward = north
-        .clone()
-        .multiplyScalar(Math.cos(track))
-        .addScaledVector(east, Math.sin(track))
+
+    // AIRCRAFT FORWARD DIRECTION
+
+    context.forward
+
+        .copy(context.north)
+
+        .multiplyScalar(cosTrack)
+
+        .addScaledVector(
+            context.east,
+            sinTrack
+        )
+
         .normalize();
 
-    // Local positive X axis
-    const right = new Vector3()
-        .crossVectors(up, forward)
+
+    // COMPLETE MODEL BASIS
+
+    context.right
+
+        .crossVectors(
+
+            context.up,
+
+            context.forward
+
+        )
+
         .normalize();
 
-    // Construct rotation matrix
-    const rotationMatrix = new Matrix4().makeBasis(
-        right,
-        up,
-        forward
+
+    // BUILD ROTATION MATRIX
+
+    context.rotationMatrix.makeBasis(
+
+        context.right,
+
+        context.up,
+
+        context.forward
+
     );
 
-    // Convert rotation matrix into quaternion
-    return new Quaternion()
-        .setFromRotationMatrix(rotationMatrix);
+
+    // WRITE DIRECTLY INTO TARGET QUATERNION
+
+    return target.setFromRotationMatrix(
+
+        context.rotationMatrix
+
+    );
+
+}
+
+
+// BACKWARD-COMPATIBLE FUNCTION
+
+export function getAircraftQuaternion(
+
+    latitude: number,
+
+    longitude: number,
+
+    trueTrackDegrees: number
+
+): Quaternion {
+
+    return updateAircraftQuaternion(
+
+        createAircraftOrientationContext(),
+
+        latitude,
+
+        longitude,
+
+        trueTrackDegrees,
+
+        new Quaternion()
+
+    );
+
 }
