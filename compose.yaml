@@ -1,0 +1,213 @@
+name: airspace
+
+services:
+
+  # ========================================
+  # REDIS DATABASE
+  # ========================================
+
+  redis:
+
+    image: "${REDIS_IMAGE:-redis:7}"
+
+    restart: unless-stopped
+
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+
+    volumes:
+      - redis-data:/data
+
+    networks:
+      - airspace-network
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+    stop_grace_period: 30s
+
+
+  # ========================================
+  # TELEMETRY INGESTION WORKER
+  # ========================================
+
+  worker:
+
+    image: airspace-worker:local
+
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+
+    restart: unless-stopped
+
+    init: true
+
+    environment:
+
+      NODE_ENV: production
+
+      REDIS_URL: redis://redis:6379
+
+      TELEMETRY_MODE: "${TELEMETRY_MODE:-single}"
+
+      TELEMETRY_PRIMARY_PROVIDER: "${TELEMETRY_PRIMARY_PROVIDER:-opensky}"
+
+      OPENSKY_ENABLED: "${OPENSKY_ENABLED:-true}"
+
+      OPENSKY_CLIENT_ID: "${OPENSKY_CLIENT_ID:?OpenSky client ID is required}"
+
+      OPENSKY_CLIENT_SECRET: "${OPENSKY_CLIENT_SECRET:?OpenSky client secret is required}"
+
+      OPENSKY_POLL_INTERVAL_MS: "${OPENSKY_POLL_INTERVAL_MS:-120000}"
+
+      OPENSKY_REQUEST_TIMEOUT_MS: "${OPENSKY_REQUEST_TIMEOUT_MS:-30000}"
+
+      OPENSKY_DAILY_CREDIT_BUDGET: "${OPENSKY_DAILY_CREDIT_BUDGET:-3000}"
+
+      OPENSKY_GLOBAL_REQUEST_COST: "${OPENSKY_GLOBAL_REQUEST_COST:-4}"
+
+      ADSBLOL_ENABLED: "${ADSBLOL_ENABLED:-false}"
+
+      ADSBLOL_API_KEY: "${ADSBLOL_API_KEY:-}"
+
+      ADSBLOL_POLL_INTERVAL_MS: "${ADSBLOL_POLL_INTERVAL_MS:-200000}"
+
+      ADSBLOL_REQUEST_TIMEOUT_MS: "${ADSBLOL_REQUEST_TIMEOUT_MS:-30000}"
+
+      ADSBLOL_DAILY_REQUEST_BUDGET: "${ADSBLOL_DAILY_REQUEST_BUDGET:-450}"
+
+    depends_on:
+
+      redis:
+        condition: service_healthy
+
+    networks:
+      - airspace-network
+
+    healthcheck:
+
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const Redis = require('ioredis');
+          const redis = new Redis(process.env.REDIS_URL, {
+            connectTimeout: 3000,
+            maxRetriesPerRequest: 1
+          });
+          redis.ttl('flights:latest')
+          .then(ttl => {
+            redis.disconnect();
+            process.exit(ttl > 0 ? 0 : 1);
+          })
+          .catch(() => {
+            redis.disconnect();
+            process.exit(1);
+          });
+
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+    stop_grace_period: 45s
+
+
+  # ========================================
+  # NEXT.JS WEB APPLICATION
+  # ========================================
+
+  web:
+
+    image: airspace-web:local
+
+    build:
+
+      context: .
+
+      dockerfile: Dockerfile
+
+      args:
+
+        NEXT_PUBLIC_CARTO_API_KEY: "${NEXT_PUBLIC_CARTO_API_KEY:-}"
+
+        NEXT_PUBLIC_ENABLE_PERF_MONITOR: "${NEXT_PUBLIC_ENABLE_PERF_MONITOR:-false}"
+
+        NEXT_PUBLIC_ENABLE_CPU_PROFILER: "${NEXT_PUBLIC_ENABLE_CPU_PROFILER:-false}"
+
+    restart: unless-stopped
+
+    init: true
+
+    environment:
+
+      NODE_ENV: production
+
+      REDIS_URL: redis://redis:6379
+
+      PORT: "3000"
+
+      HOSTNAME: "0.0.0.0"
+
+    ports:
+      - "127.0.0.1:${AIRSPACE_PORT:-3000}:3000"
+
+    depends_on:
+
+      redis:
+        condition: service_healthy
+
+    networks:
+      - airspace-network
+
+    healthcheck:
+
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/health')
+          .then(response => process.exit(response.ok ? 0 : 1))
+          .catch(() => process.exit(1));
+
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+    stop_grace_period: 30s
+
+
+# ==========================================
+# PERSISTENT REDIS STORAGE
+# ==========================================
+
+volumes:
+
+  redis-data:
+
+    external: true
+
+    name: flight-redis-data
+
+
+# ==========================================
+# PRIVATE SERVICE NETWORK
+# ==========================================
+
+networks:
+
+  airspace-network:
+
+    driver: bridge

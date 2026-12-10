@@ -1,0 +1,72 @@
+# ==========================================
+# STAGE 1 — WORKER DEPENDENCIES
+# ==========================================
+
+FROM node:26.12.1-bookworm-slim AS dependencies
+
+WORKDIR /app
+
+ENV PNPM_HOME="/pnpm"
+
+ENV PATH="${PNPM_HOME}:${PATH}"
+
+RUN npm install --global pnpm@12.26.0
+
+
+# COPY PACKAGE CONFIGURATION
+
+COPY package.json ./
+
+COPY pnpm-lock.yaml ./
+
+COPY pnpm-workspace.yaml ./
+
+COPY patches ./patches
+
+
+# INSTALL LOCKED DEPENDENCIES
+
+RUN pnpm install --frozen-lockfile
+
+
+# ==========================================
+# STAGE 2 — WORKER RUNTIME
+# ==========================================
+
+FROM node:26.12.1-bookworm-slim AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+
+# COPY DEPENDENCIES
+
+COPY --from=dependencies --chown=node:node \
+    /app/node_modules ./node_modules
+
+
+# COPY PROJECT CONFIGURATION
+
+COPY --chown=node:node package.json ./
+
+COPY --chown=node:node tsconfig.json ./
+
+
+# COPY REQUIRED SOURCE DIRECTORIES
+
+COPY --chown=node:node worker ./worker
+
+COPY --chown=node:node server ./server
+
+COPY --chown=node:node lib ./lib
+
+
+# NON-ROOT EXECUTION
+
+USER node
+
+
+# START INGESTION WORKER
+
+CMD ["node", "--import", "tsx", "worker/ingestion.ts"]
