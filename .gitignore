@@ -53,3 +53,20 @@ next-env.d.ts
 
 # Temporary source exports
 /automation-context.txt
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Temporary configuration exports
+/docker-context.txt
+/automation-context.txt
+
+# Automated test artifacts
+/playwright-report/
+/test-results/
+
+# Local benchmark output
+/benchmarks/
+/benchmark-results*.zip
+/compose.benchmark.yaml

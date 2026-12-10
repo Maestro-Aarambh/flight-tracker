@@ -1,0 +1,91 @@
+# ==========================================
+# STAGE 1 — BUILD ENVIRONMENT
+# ==========================================
+
+FROM node:26.12.1-bookworm-slim AS builder
+
+WORKDIR /app
+
+ENV PNPM_HOME="/pnpm"
+
+ENV PATH="${PNPM_HOME}:${PATH}"
+
+RUN npm install --global pnpm@12.26.0
+
+
+# INSTALL LOCKED DEPENDENCIES
+
+COPY package.json ./
+
+COPY pnpm-lock.yaml ./
+
+COPY pnpm-workspace.yaml ./
+
+COPY patches ./patches
+
+RUN pnpm install --frozen-lockfile
+
+
+# COPY REQUIRED PROJECT SOURCE
+
+COPY tsconfig.json ./
+
+COPY worker ./worker
+
+COPY server ./server
+
+COPY lib ./lib
+
+
+# ==========================================
+# COMPILE INGESTION WORKER
+# ==========================================
+
+RUN pnpm exec esbuild worker/ingestion.ts \
+    --bundle \
+    --platform=node \
+    --target=node26 \
+    --format=cjs \
+    --outfile=dist/ingestion.cjs \
+    --sourcemap
+
+
+# ==========================================
+# COMPILE HEALTH CHECK
+# ==========================================
+
+RUN pnpm exec esbuild worker/healthcheck.ts \
+    --bundle \
+    --platform=node \
+    --target=node26 \
+    --format=cjs \
+    --outfile=dist/healthcheck.cjs
+
+
+# ==========================================
+# STAGE 2 — PRODUCTION RUNTIME
+# ==========================================
+
+FROM node:26.12.1-bookworm-slim AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production
+
+ENV NODE_OPTIONS="--enable-source-maps"
+
+
+# COPY COMPILED ARTIFACTS ONLY
+
+COPY --from=builder --chown=node:node \
+    /app/dist ./dist
+
+
+# NON-ROOT EXECUTION
+
+USER node
+
+
+# START COMPILED WORKER
+
+CMD ["node", "dist/ingestion.cjs"]
