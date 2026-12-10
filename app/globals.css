@@ -1,17 +1,42 @@
 @import "tailwindcss";
 
-@theme inline {
-  --color-background: #e2e8f0;
-  --color-foreground: #1e293b;
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+:root {
+    --background: #e2e8f0;
+    --foreground: #1e293b;
+
+    color-scheme: light;
 }
 
-@layer base {
-  html { color-scheme: light; }
-  body { @apply bg-slate-200 text-slate-800 font-sans; }
-  button:focus-visible, a:focus-visible, input:focus-visible {
-    @apply outline-2 outline-offset-2 outline-blue-600;
-  }
-  button:not(:disabled) { @apply cursor-pointer; }
+@theme inline {
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --font-sans: var(--font-geist-sans);
+    --font-mono: var(--font-geist-mono);
+}
+
+html,
+body {
+    width: 100%;
+    min-height: 100%;
+    margin: 0;
+}
+
+body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Mobile browser behaviour */
+
+@media (max-width: 639px) {
+    html,
+    body {
+        overflow: hidden;
+        overscroll-behavior: none;
+    }
+
+    body {
+        -webkit-tap-highlight-color: transparent;
+    }
 }

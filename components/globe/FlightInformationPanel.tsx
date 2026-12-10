@@ -29,7 +29,10 @@ interface FlightInformationPanelProps {
     onToggleFollowing: () => void;
 }
 
-type PanelTab = "overview" | "aircraft" | "technical";
+type PanelTab =
+    | "overview"
+    | "aircraft"
+    | "technical";
 
 type IconName =
     | "plane"
@@ -44,7 +47,9 @@ type IconName =
     | "external"
     | "location"
     | "radio"
-    | "info";
+    | "info"
+    | "chevron-up"
+    | "chevron-down";
 
 
 // ==========================================
@@ -113,6 +118,7 @@ function Icon({
                 " />
 
                 <path d="m12 14 4-5" />
+
                 <circle cx="12" cy="14" r="1" />
             </>
         ),
@@ -120,6 +126,7 @@ function Icon({
         compass: (
             <>
                 <circle cx="12" cy="12" r="9" />
+
                 <path d="m16 8-3 5-5 3 3-5Z" />
             </>
         ),
@@ -138,6 +145,7 @@ function Icon({
         clock: (
             <>
                 <circle cx="12" cy="12" r="9" />
+
                 <path d="M12 7v5l3 2" />
             </>
         ),
@@ -161,6 +169,7 @@ function Icon({
         external: (
             <>
                 <path d="M13 5h6v6M19 5l-9 9" />
+
                 <path d="M19 13v6H5V5h6" />
             </>
         ),
@@ -194,8 +203,17 @@ function Icon({
         info: (
             <>
                 <circle cx="12" cy="12" r="9" />
+
                 <path d="M12 11v6m0-10v.5" />
             </>
+        ),
+
+        "chevron-up": (
+            <path d="m6 15 6-6 6 6" />
+        ),
+
+        "chevron-down": (
+            <path d="m6 9 6 6 6-6" />
         ),
 
     };
@@ -271,7 +289,7 @@ function formatMeasurement(
 
 
 // ==========================================
-// OBSERVED DISTANCE TO DESTINATION
+// DISTANCE TO REPORTED DESTINATION
 // ==========================================
 
 function getDestinationDistance(
@@ -280,6 +298,7 @@ function getDestinationDistance(
 ): number | null {
 
     const latitude = flight.latitude;
+
     const longitude = flight.longitude;
 
     const destinationLatitude =
@@ -322,6 +341,7 @@ function getDestinationDistance(
 
     const a =
         Math.sin(deltaLat / 2) ** 2 +
+
         Math.cos(lat1) *
         Math.cos(lat2) *
         Math.sin(deltaLon / 2) ** 2;
@@ -340,7 +360,57 @@ function getDestinationDistance(
 
 
 // ==========================================
-// COMPACT AIRCRAFT PHOTOGRAPH
+// MAP ATTRIBUTION
+// ==========================================
+
+function MobileMapAttribution() {
+
+    if (!process.env.NEXT_PUBLIC_CARTO_API_KEY) {
+        return null;
+    }
+
+    return (
+        <div
+            className="
+                shrink-0 bg-slate-50
+                px-3 pt-0.5
+                pb-[max(0.5rem,env(safe-area-inset-bottom))]
+                text-center text-[9px]
+                leading-relaxed text-slate-500
+                sm:hidden
+            "
+        >
+
+            ©{" "}
+
+            <a
+                href="https://www.openstreetmap.org/copyright"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+            >
+                OpenStreetMap contributors
+            </a>
+
+            {" · © "}
+
+            <a
+                href="https://carto.com/attribution/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:underline"
+            >
+                CARTO
+            </a>
+
+        </div>
+    );
+
+}
+
+
+// ==========================================
+// AIRCRAFT PHOTOGRAPH
 // ==========================================
 
 function AircraftPhotograph({
@@ -359,6 +429,7 @@ function AircraftPhotograph({
             : "Planespotters.net";
 
     return (
+
         <figure className="w-[112px] shrink-0">
 
             <div
@@ -379,6 +450,7 @@ function AircraftPhotograph({
                             gap-2 text-slate-500
                         "
                     >
+
                         <span
                             className="
                                 h-4 w-4 animate-spin
@@ -391,6 +463,7 @@ function AircraftPhotograph({
                         <span className="text-[9px]">
                             Loading photo
                         </span>
+
                     </div>
 
                 ) : photo && !failed ? (
@@ -443,13 +516,15 @@ function AircraftPhotograph({
 
             </div>
 
+
+            {/* PHOTOGRAPH ATTRIBUTION */}
+
             {photo && !failed && !loading && (
 
                 <figcaption
                     className="
                         mt-1 text-[9px]
-                        leading-tight
-                        text-slate-500
+                        leading-tight text-slate-500
                     "
                 >
 
@@ -489,13 +564,14 @@ function AircraftPhotograph({
             )}
 
         </figure>
+
     );
 
 }
 
 
 // ==========================================
-// COMPACT TELEMETRY TILE
+// TELEMETRY TILE
 // ==========================================
 
 function TelemetryTile({
@@ -524,11 +600,7 @@ function TelemetryTile({
             "
         >
 
-            <span
-                className="
-                    shrink-0 text-slate-500
-                "
-            >
+            <span className="shrink-0 text-slate-500">
 
                 <Icon
                     name={icon}
@@ -542,8 +614,7 @@ function TelemetryTile({
                 <p
                     className="
                         text-[10px]
-                        leading-tight
-                        text-slate-600
+                        leading-tight text-slate-600
                     "
                 >
                     {label}
@@ -552,18 +623,15 @@ function TelemetryTile({
                 <div
                     className="
                         mt-0.5 flex flex-wrap
-                        items-baseline
-                        gap-x-1
+                        items-baseline gap-x-1
                     "
                 >
 
                     <span
                         className="
                             text-base font-semibold
-                            leading-tight
-                            tracking-tight
-                            tabular-nums
-                            text-slate-800
+                            leading-tight tracking-tight
+                            tabular-nums text-slate-800
                         "
                     >
                         {value}
@@ -594,7 +662,7 @@ function TelemetryTile({
 
 
 // ==========================================
-// COMPACT DETAIL ROW
+// DETAIL ROW
 // ==========================================
 
 function DetailRow({
@@ -617,11 +685,7 @@ function DetailRow({
             "
         >
 
-            <dt
-                className="
-                    shrink-0 text-slate-500
-                "
-            >
+            <dt className="shrink-0 text-slate-500">
                 {label}
             </dt>
 
@@ -629,8 +693,7 @@ function DetailRow({
                 className="
                     min-w-0 break-words
                     text-right font-medium
-                    tabular-nums
-                    text-slate-800
+                    tabular-nums text-slate-800
                 "
             >
                 {value || "—"}
@@ -644,7 +707,7 @@ function DetailRow({
 
 
 // ==========================================
-// COMPACT ROUTE CARD
+// FULL ROUTE CARD
 // ==========================================
 
 function RouteCard({
@@ -669,12 +732,14 @@ function RouteCard({
                     p-3 text-xs text-slate-500
                 "
             >
+
                 <Icon
                     name="location"
                     className="h-4 w-4"
                 />
 
                 Loading flight route...
+
             </div>
         );
 
@@ -692,12 +757,14 @@ function RouteCard({
                     p-3 text-xs text-slate-500
                 "
             >
+
                 <Icon
                     name="location"
                     className="h-4 w-4"
                 />
 
                 Flight route unavailable
+
             </div>
         );
 
@@ -745,8 +812,7 @@ function RouteCard({
                     <p
                         className="
                             text-2xl font-semibold
-                            tracking-tight
-                            text-slate-800
+                            tracking-tight text-slate-800
                         "
                     >
                         {route.origin.iataCode}
@@ -809,15 +875,10 @@ function RouteCard({
                     {distance !== null && (
 
                         <span
-                            title="
-                                Direct distance from the last
-                                observed aircraft position to
-                                the reported destination
-                            "
+                            title="Direct distance from last observed position to reported destination"
                             className="
                                 text-[10px]
-                                font-medium
-                                tabular-nums
+                                font-medium tabular-nums
                                 text-slate-600
                             "
                         >
@@ -849,8 +910,7 @@ function RouteCard({
                     <p
                         className="
                             text-2xl font-semibold
-                            tracking-tight
-                            text-slate-800
+                            tracking-tight text-slate-800
                         "
                     >
                         {route.destination.iataCode}
@@ -870,13 +930,12 @@ function RouteCard({
             </div>
 
 
-            {/* ROUTE SOURCE DISCLAIMER */}
+            {/* ROUTE DISCLAIMER */}
 
             <p
                 className="
-                    mt-2 border-t
-                    border-slate-200 pt-2
-                    text-center text-[9px]
+                    mt-2 border-t border-slate-200
+                    pt-2 text-center text-[9px]
                     text-slate-500
                 "
             >
@@ -904,7 +963,295 @@ function RouteCard({
 
 
 // ==========================================
-// MAIN AIRCRAFT INFORMATION PANEL
+// MOBILE COMPACT ROUTE
+// ==========================================
+
+function MobileRouteCard({
+    route,
+    loading,
+}: {
+    route: FlightRouteDetails | null;
+    loading: boolean;
+}) {
+
+    if (!route || loading) {
+
+        return (
+
+            <div
+                className="
+                    flex items-center gap-2
+                    rounded-lg bg-slate-50
+                    px-3 py-2.5
+                    text-xs text-slate-500
+                "
+            >
+
+                <Icon
+                    name="location"
+                    className="h-4 w-4"
+                />
+
+                {loading
+                    ? "Loading reported route..."
+                    : "Route unavailable"}
+
+            </div>
+
+        );
+
+    }
+
+    return (
+
+        <div>
+
+            <div
+                className="
+                    grid grid-cols-[1fr_48px_1fr]
+                    items-center gap-2
+                    rounded-lg
+                    border border-slate-200
+                    bg-slate-50
+                    px-3 py-2
+                "
+            >
+
+                <div
+                    className="min-w-0"
+                    title={route.origin.name}
+                >
+
+                    <p
+                        className="
+                            text-xl font-semibold
+                            tracking-tight text-slate-800
+                        "
+                    >
+                        {route.origin.iataCode}
+                    </p>
+
+                    <p
+                        className="
+                            truncate text-[11px]
+                            text-slate-500
+                        "
+                    >
+                        {route.origin.municipality}
+                    </p>
+
+                </div>
+
+
+                <div
+                    className="
+                        flex flex-col
+                        items-center gap-1
+                    "
+                >
+
+                    <Icon
+                        name="plane"
+                        className="
+                            h-5 w-5 rotate-90
+                            text-[#164e9b]
+                        "
+                    />
+
+                    <span
+                        className="
+                            w-full border-t
+                            border-dashed
+                            border-slate-300
+                        "
+                    />
+
+                </div>
+
+
+                <div
+                    className="min-w-0 text-right"
+                    title={route.destination.name}
+                >
+
+                    <p
+                        className="
+                            text-xl font-semibold
+                            tracking-tight text-slate-800
+                        "
+                    >
+                        {route.destination.iataCode}
+                    </p>
+
+                    <p
+                        className="
+                            truncate text-[11px]
+                            text-slate-500
+                        "
+                    >
+                        {route.destination.municipality}
+                    </p>
+
+                </div>
+
+            </div>
+
+            <p
+                className="
+                    mt-1 text-center text-[9px]
+                    text-slate-500
+                "
+            >
+                Reported route · ADSBDB · Unverified
+            </p>
+
+        </div>
+
+    );
+
+}
+
+
+// ==========================================
+// MOBILE COMPACT MEASUREMENT
+// ==========================================
+
+function MobileMeasurement({
+    icon,
+    label,
+    value,
+}: {
+    icon: IconName;
+    label: string;
+    value: string;
+}) {
+
+    return (
+
+        <div
+            className="
+                flex min-w-0
+                items-center gap-2
+                rounded-md bg-slate-50
+                px-2.5 py-2
+            "
+        >
+
+            <Icon
+                name={icon}
+                className="
+                    h-5 w-5 shrink-0
+                    text-slate-500
+                "
+            />
+
+            <div className="min-w-0">
+
+                <p
+                    className="
+                        text-[10px]
+                        text-slate-500
+                    "
+                >
+                    {label}
+                </p>
+
+                <p
+                    className="
+                        text-sm font-semibold
+                        tabular-nums text-slate-800
+                    "
+                >
+                    {value}
+                </p>
+
+            </div>
+
+        </div>
+
+    );
+
+}
+
+
+// ==========================================
+// TRAJECTORY LEGEND
+// ==========================================
+
+function TrajectoryLegend({
+    hasRoute,
+}: {
+    hasRoute: boolean;
+}) {
+
+    return (
+
+        <div
+            className="
+                space-y-2
+                rounded-md
+                border border-slate-200
+                bg-slate-50 p-2.5
+                text-[10px]
+                text-slate-600
+            "
+        >
+
+            <div className="flex items-center gap-2">
+
+                <span
+                    className="
+                        w-7 shrink-0
+                        border-t-2
+                        border-amber-600
+                    "
+                />
+
+                Recorded trajectory
+
+            </div>
+
+            {hasRoute && (
+
+                <div className="flex items-center gap-2">
+
+                    <span
+                        className="
+                            w-7 shrink-0
+                            border-t-2
+                            border-dashed
+                            border-amber-600
+                        "
+                    />
+
+                    Estimated remaining route
+
+                </div>
+
+            )}
+
+            <p
+                className="
+                    border-t border-slate-200
+                    pt-2 leading-relaxed
+                    text-slate-500
+                "
+            >
+                Recording begins on aircraft selection.
+                Positions may be extrapolated between
+                observations. Estimated routes are not
+                verified flight plans.
+            </p>
+
+        </div>
+
+    );
+
+}
+
+
+// ==========================================
+// MAIN FLIGHT INFORMATION PANEL
 // ==========================================
 
 export default function FlightInformationPanel({
@@ -927,11 +1274,14 @@ export default function FlightInformationPanel({
 
 
     // ======================================
-    // ACTIVE TAB
+    // LOCAL UI STATE
     // ======================================
 
     const [activeTab, setActiveTab] =
         useState<PanelTab>("overview");
+
+    const [mobileExpanded, setMobileExpanded] =
+        useState(false);
 
 
     // ======================================
@@ -1074,6 +1424,10 @@ export default function FlightInformationPanel({
                 : "Unknown";
 
 
+    // ======================================
+    // TAB CONFIGURATION
+    // ======================================
+
     const tabs: {
         id: PanelTab;
         label: string;
@@ -1098,6 +1452,26 @@ export default function FlightInformationPanel({
 
 
     // ======================================
+    // EXPAND MOBILE SHEET
+    // ======================================
+
+    function expandMobileSheet() {
+
+        setActiveTab("overview");
+
+        setMobileExpanded(true);
+
+    }
+
+
+    function toggleMobileSheet() {
+
+        setMobileExpanded(previous => !previous);
+
+    }
+
+
+    // ======================================
     // RENDER
     // ======================================
 
@@ -1107,26 +1481,73 @@ export default function FlightInformationPanel({
 
             aria-label="Selected aircraft information"
 
-            className="
-                absolute inset-x-3 bottom-8 z-50
-                flex max-h-[min(440px,55%)]
-                flex-col overflow-hidden
-                rounded-lg
-                border border-slate-300
+            className={`
+                absolute inset-x-0 bottom-0 z-50
+                flex flex-col overflow-hidden
+                rounded-t-2xl
+                border-t border-slate-300
                 bg-white text-slate-800
                 shadow-lg
+
+                ${
+                    mobileExpanded
+
+                        ? "max-h-[85%]"
+
+                        : "max-h-[48%]"
+                }
 
                 sm:inset-x-auto
                 sm:bottom-auto
                 sm:left-4 sm:top-4
                 sm:w-[350px]
                 sm:max-h-[calc(100%-3.5rem)]
+                sm:rounded-lg sm:border
 
                 lg:left-6
                 lg:w-[365px]
-            "
+            `}
 
         >
+
+
+            {/* ================================= */}
+            {/* MOBILE BOTTOM SHEET HANDLE */}
+            {/* ================================= */}
+
+            <button
+
+                type="button"
+
+                aria-label={
+                    mobileExpanded
+
+                        ? "Collapse flight information"
+
+                        : "Expand flight information"
+                }
+
+                aria-expanded={mobileExpanded}
+
+                onClick={toggleMobileSheet}
+
+                className="
+                    flex w-full shrink-0
+                    items-center justify-center
+                    py-2.5
+                    sm:hidden
+                "
+
+            >
+
+                <span
+                    className="
+                        h-1 w-9
+                        rounded-full bg-slate-300
+                    "
+                />
+
+            </button>
 
 
             {/* ================================= */}
@@ -1140,6 +1561,8 @@ export default function FlightInformationPanel({
                     px-3 py-3
                 "
             >
+
+                {/* SELECTED AIRCRAFT ICON */}
 
                 <div
                     className="
@@ -1160,16 +1583,17 @@ export default function FlightInformationPanel({
                 </div>
 
 
+                {/* AIRCRAFT IDENTITY */}
+
                 <div className="min-w-0 flex-1">
 
                     <h2
+                        title={callsign}
                         className="
                             truncate text-lg
                             font-semibold
-                            leading-tight
-                            tracking-tight
+                            leading-tight tracking-tight
                         "
-                        title={callsign}
                     >
                         {callsign}
                     </h2>
@@ -1177,8 +1601,7 @@ export default function FlightInformationPanel({
                     <p
                         className="
                             mt-0.5 truncate
-                            text-[11px]
-                            text-slate-500
+                            text-[11px] text-slate-500
                         "
                     >
 
@@ -1204,25 +1627,32 @@ export default function FlightInformationPanel({
 
                     aria-label={
                         isFollowing
+
                             ? "Stop following aircraft"
+
                             : "Follow aircraft"
                     }
 
                     title={
                         isFollowing
+
                             ? "Following aircraft — click or drag globe to stop"
+
                             : "Follow aircraft"
                     }
 
                     onClick={onToggleFollowing}
 
                     className={`
-                        grid h-9 w-9 shrink-0
+                        grid h-11 w-11 shrink-0
                         place-items-center
                         rounded-md border
                         transition-colors
                         focus-visible:outline-2
                         focus-visible:outline-blue-600
+
+                        sm:h-9 sm:w-9
+
                         ${
                             isFollowing
 
@@ -1252,13 +1682,16 @@ export default function FlightInformationPanel({
                     onClick={onClose}
 
                     className="
-                        grid h-8 w-8
+                        grid h-10 w-10
                         shrink-0 place-items-center
-                        rounded-md
-                        text-slate-500
+                        rounded-md text-slate-500
                         transition-colors
                         hover:bg-slate-100
                         hover:text-slate-800
+                        focus-visible:outline-2
+                        focus-visible:outline-blue-600
+
+                        sm:h-8 sm:w-8
                     "
 
                 >
@@ -1274,6 +1707,207 @@ export default function FlightInformationPanel({
 
 
             {/* ================================= */}
+            {/* COLLAPSED MOBILE SUMMARY */}
+            {/* ================================= */}
+
+            {!mobileExpanded && (
+
+                <section
+                    className="
+                        min-h-0 overflow-y-auto
+                        overscroll-contain
+                        px-3 pb-2
+                        [scrollbar-width:thin]
+                        [scrollbar-color:#cbd5e1_transparent]
+                        sm:hidden
+                    "
+                >
+
+                    {/* OPERATOR AND FLIGHT STATUS */}
+
+                    <div
+                        className="
+                            mb-2 flex flex-wrap
+                            items-center justify-between
+                            gap-x-3 gap-y-1
+                        "
+                    >
+
+                        <p
+                            title={operator}
+                            className="
+                                min-w-0 flex-1 truncate
+                                text-xs font-semibold
+                                text-slate-700
+                            "
+                        >
+                            {operator}
+                        </p>
+
+                        <span
+                            className="
+                                flex shrink-0
+                                items-center gap-1.5
+                                text-[10px]
+                            "
+                        >
+
+                            <span className="text-blue-800">
+
+                                {flight.onGround
+
+                                    ? "On ground"
+
+                                    : "Airborne"}
+
+                            </span>
+
+                            <span
+                                aria-hidden="true"
+                                className="text-slate-300"
+                            >
+                                ·
+                            </span>
+
+                            <span
+                                className={`
+                                    flex items-center gap-1
+                                    ${freshnessColor}
+                                `}
+                            >
+
+                                <span
+                                    className={`
+                                        h-1.5 w-1.5
+                                        rounded-full
+                                        ${freshnessDot}
+                                    `}
+                                />
+
+                                {freshness}
+
+                            </span>
+
+                        </span>
+
+                    </div>
+
+
+                    {/* COMPACT MOBILE ROUTE */}
+
+                    <MobileRouteCard
+                        route={route}
+                        loading={detailsLoading}
+                    />
+
+
+                    {/* PRIMARY MOBILE TELEMETRY */}
+
+                    <div
+                        className="
+                            mt-2 grid
+                            grid-cols-2 gap-2
+                        "
+                    >
+
+                        <MobileMeasurement
+
+                            icon="altitude"
+
+                            label="Baro. altitude"
+
+                            value={formatMeasurement(
+                                flight.baroAltitudeMeters,
+                                1 / 0.3048,
+                                "ft"
+                            )}
+
+                        />
+
+                        <MobileMeasurement
+
+                            icon="speed"
+
+                            label="Ground speed"
+
+                            value={formatMeasurement(
+                                flight.velocityMps,
+                                3600 / 1852,
+                                "kt"
+                            )}
+
+                        />
+
+                    </div>
+
+                </section>
+
+            )}
+
+
+            {/* ================================= */}
+            {/* MOBILE EXPAND / COLLAPSE BUTTON */}
+            {/* ================================= */}
+
+            <div
+                className="
+                    shrink-0 px-3 pb-2
+                    sm:hidden
+                "
+            >
+
+                <button
+
+                    type="button"
+
+                    aria-expanded={mobileExpanded}
+
+                    onClick={
+                        mobileExpanded
+
+                            ? toggleMobileSheet
+
+                            : expandMobileSheet
+                    }
+
+                    className="
+                        flex min-h-10 w-full
+                        items-center justify-center
+                        gap-2 rounded-lg
+                        border border-blue-200
+                        bg-blue-50
+                        px-3 py-2
+                        text-xs font-semibold
+                        text-blue-800
+                        transition-colors
+                        active:bg-blue-100
+                    "
+
+                >
+
+                    {mobileExpanded
+
+                        ? "Collapse details"
+
+                        : "Flight details"}
+
+                    <Icon
+                        name={
+                            mobileExpanded
+
+                                ? "chevron-down"
+
+                                : "chevron-up"
+                        }
+                        className="h-4 w-4"
+                    />
+
+                </button>
+
+            </div>
+
+
+            {/* ================================= */}
             {/* TAB NAVIGATION */}
             {/* ================================= */}
 
@@ -1281,11 +1915,21 @@ export default function FlightInformationPanel({
 
                 aria-label="Aircraft information sections"
 
-                className="
-                    grid shrink-0 grid-cols-3
+                className={`
+                    shrink-0 grid-cols-3
                     border-y border-slate-200
                     bg-slate-50 px-2
-                "
+
+                    ${
+                        mobileExpanded
+
+                            ? "grid"
+
+                            : "hidden"
+                    }
+
+                    sm:grid
+                `}
 
             >
 
@@ -1310,6 +1954,7 @@ export default function FlightInformationPanel({
                             px-2 py-2.5
                             text-xs font-medium
                             transition-colors
+
                             ${
                                 activeTab === tab.id
 
@@ -1333,13 +1978,26 @@ export default function FlightInformationPanel({
             {/* ================================= */}
 
             <div
+
                 key={activeTab}
-                className="
+
+                className={`
                     min-h-0 overflow-y-auto
                     overscroll-contain
                     [scrollbar-width:thin]
                     [scrollbar-color:#cbd5e1_transparent]
-                "
+
+                    ${
+                        mobileExpanded
+
+                            ? "block"
+
+                            : "hidden"
+                    }
+
+                    sm:block
+                `}
+
             >
 
 
@@ -1349,12 +2007,7 @@ export default function FlightInformationPanel({
 
                 {activeTab === "overview" && (
 
-                    <section
-                        className="
-                            space-y-3 p-3
-                        "
-                    >
-
+                    <section className="space-y-3 p-3">
 
                         {/* AIRCRAFT SUMMARY */}
 
@@ -1382,36 +2035,40 @@ export default function FlightInformationPanel({
                                 "
                             >
 
+                                {/* OPERATOR */}
+
                                 <p
                                     className="
                                         text-sm font-semibold
-                                        leading-snug
-                                        text-slate-800
+                                        leading-snug text-slate-800
                                     "
                                 >
                                     {operator}
                                 </p>
 
+
+                                {/* AIRCRAFT MODEL */}
+
                                 <p
+                                    title={aircraftModel}
                                     className="
                                         line-clamp-2
                                         text-[11px]
-                                        leading-snug
-                                        text-slate-500
+                                        leading-snug text-slate-500
                                     "
-                                    title={aircraftModel}
                                 >
                                     {aircraftModel}
                                 </p>
 
 
-                                {/* FLIGHT STATUS */}
+                                {/* AIRCRAFT STATUS */}
 
                                 <div
                                     className="
                                         flex flex-wrap
-                                        items-center gap-x-2
-                                        gap-y-1 text-[10px]
+                                        items-center
+                                        gap-x-2 gap-y-1
+                                        text-[10px]
                                     "
                                 >
 
@@ -1419,8 +2076,7 @@ export default function FlightInformationPanel({
                                         className="
                                             inline-flex
                                             items-center gap-1
-                                            font-medium
-                                            text-blue-800
+                                            font-medium text-blue-800
                                         "
                                     >
 
@@ -1430,7 +2086,9 @@ export default function FlightInformationPanel({
                                         />
 
                                         {flight.onGround
+
                                             ? "On ground"
+
                                             : "Airborne"}
 
                                     </span>
@@ -1465,15 +2123,15 @@ export default function FlightInformationPanel({
                                 </div>
 
 
+                                {/* FOLLOW STATUS */}
+
                                 {isFollowing && (
 
                                     <p
                                         className="
                                             flex items-center
-                                            gap-1
-                                            text-[10px]
-                                            font-medium
-                                            text-blue-700
+                                            gap-1 text-[10px]
+                                            font-medium text-blue-700
                                         "
                                     >
 
@@ -1493,7 +2151,7 @@ export default function FlightInformationPanel({
                         </div>
 
 
-                        {/* FLIGHT ROUTE */}
+                        {/* REPORTED FLIGHT ROUTE */}
 
                         <RouteCard
 
@@ -1508,11 +2166,7 @@ export default function FlightInformationPanel({
 
                         {/* PRIMARY TELEMETRY */}
 
-                        <div
-                            className="
-                                grid grid-cols-2 gap-2
-                            "
-                        >
+                        <div className="grid grid-cols-2 gap-2">
 
                             <TelemetryTile
 
@@ -1578,16 +2232,15 @@ export default function FlightInformationPanel({
                         </div>
 
 
-                        {/* OPTIONAL METADATA ERROR */}
+                        {/* OPTIONAL ENRICHMENT ERROR */}
 
                         {detailsError && (
 
                             <p
                                 className="
-                                    flex items-start gap-1.5
-                                    text-[10px]
-                                    leading-relaxed
-                                    text-slate-500
+                                    flex items-start
+                                    gap-1.5 text-[10px]
+                                    leading-relaxed text-slate-500
                                 "
                             >
 
@@ -1618,6 +2271,8 @@ export default function FlightInformationPanel({
                 {activeTab === "aircraft" && (
 
                     <section className="space-y-3 p-3">
+
+                        {/* AIRCRAFT MODEL SUMMARY */}
 
                         <div
                             className="
@@ -1667,65 +2322,105 @@ export default function FlightInformationPanel({
                         </div>
 
 
+                        {/* LOADING INDICATOR */}
+
                         {detailsLoading && (
 
-                            <p
-                                className="
-                                    text-xs text-slate-500
-                                "
-                            >
+                            <p className="text-xs text-slate-500">
                                 Loading aircraft information...
                             </p>
 
                         )}
 
 
+                        {/* AIRCRAFT SPECIFICATIONS */}
+
                         <dl>
 
                             <DetailRow
+
                                 label="Registration"
-                                value={aircraft?.registration ?? "—"}
+
+                                value={
+                                    aircraft?.registration ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="ICAO24"
-                                value={flight.icao24.toUpperCase()}
+
+                                value={
+                                    flight.icao24.toUpperCase()
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="Manufacturer"
-                                value={aircraft?.manufacturer ?? "—"}
+
+                                value={
+                                    aircraft?.manufacturer ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="Aircraft type"
-                                value={aircraft?.type ?? "—"}
+
+                                value={
+                                    aircraft?.type ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="ICAO type"
-                                value={aircraft?.icaoType ?? "—"}
+
+                                value={
+                                    aircraft?.icaoType ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="Registered owner"
-                                value={aircraft?.registeredOwner ?? "—"}
+
+                                value={
+                                    aircraft?.registeredOwner ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="Owner country"
-                                value={aircraft?.registeredOwnerCountry ?? "—"}
+
+                                value={
+                                    aircraft?.registeredOwnerCountry ?? "—"
+                                }
+
                             />
 
                             <DetailRow
+
                                 label="ICAO origin country"
-                                value={flight.originCountry ?? "—"}
+
+                                value={
+                                    flight.originCountry ?? "—"
+                                }
+
                             />
 
                         </dl>
 
 
-                        {/* AIRPORT DETAILS */}
+                        {/* AIRPORT INFORMATION */}
 
                         {route && (
 
@@ -1737,6 +2432,8 @@ export default function FlightInformationPanel({
                                     bg-slate-50 p-2.5
                                 "
                             >
+
+                                {/* DEPARTURE AIRPORT */}
 
                                 <div
                                     className="
@@ -1769,13 +2466,18 @@ export default function FlightInformationPanel({
                                             "
                                         >
                                             {route.origin.iataCode}
+
                                             {" · "}
+
                                             {route.origin.name}
                                         </p>
 
                                     </div>
 
                                 </div>
+
+
+                                {/* ARRIVAL AIRPORT */}
 
                                 <div
                                     className="
@@ -1808,7 +2510,9 @@ export default function FlightInformationPanel({
                                             "
                                         >
                                             {route.destination.iataCode}
+
                                             {" · "}
+
                                             {route.destination.name}
                                         </p>
 
@@ -1820,11 +2524,11 @@ export default function FlightInformationPanel({
 
                         )}
 
-                        <p
-                            className="
-                                text-[10px] text-slate-500
-                            "
-                        >
+
+                        {/* DATA SOURCE */}
+
+                        <p className="text-[10px] text-slate-500">
+
                             Aircraft and route information:{" "}
 
                             <a
@@ -1840,6 +2544,7 @@ export default function FlightInformationPanel({
                             </a>
 
                             .
+
                         </p>
 
                     </section>
@@ -1853,11 +2558,7 @@ export default function FlightInformationPanel({
 
                 {activeTab === "technical" && (
 
-                    <section
-                        className="
-                            space-y-3 p-3
-                        "
-                    >
+                    <section className="space-y-3 p-3">
 
                         {/* OBSERVED POSITION */}
 
@@ -1872,8 +2573,8 @@ export default function FlightInformationPanel({
                             <div
                                 className="
                                     mb-2 flex items-center gap-1.5
-                                    text-[10px]
-                                    font-medium text-slate-500
+                                    text-[10px] font-medium
+                                    text-slate-500
                                 "
                             >
 
@@ -1885,6 +2586,9 @@ export default function FlightInformationPanel({
                                 Last observed position
 
                             </div>
+
+
+                            {/* COORDINATES */}
 
                             <div className="grid grid-cols-2 gap-3">
 
@@ -1939,69 +2643,93 @@ export default function FlightInformationPanel({
                         </div>
 
 
-                        {/* TECHNICAL MEASUREMENTS */}
+                        {/* TECHNICAL TELEMETRY */}
 
                         <dl>
 
                             <DetailRow
+
                                 label="Geometric altitude"
+
                                 value={formatMeasurement(
                                     flight.geoAltitudeMeters,
                                     1 / 0.3048,
                                     "ft"
                                 )}
+
                             />
 
                             <DetailRow
+
                                 label="Baro. altitude"
+
                                 value={formatMeasurement(
                                     flight.baroAltitudeMeters,
                                     1 / 0.3048,
                                     "ft"
                                 )}
+
                             />
 
                             <DetailRow
+
                                 label="Squawk"
+
                                 value={flight.squawk ?? "—"}
+
                             />
 
                             <DetailRow
+
                                 label="Ground speed"
+
                                 value={formatMeasurement(
                                     flight.velocityMps,
                                     3600 / 1852,
                                     "kt"
                                 )}
+
                             />
 
                             <DetailRow
+
                                 label="True track"
+
                                 value={formatMeasurement(
                                     flight.trueTrackDegrees,
                                     1,
                                     "°",
                                     1
                                 )}
+
                             />
 
                             <DetailRow
+
                                 label="Vertical rate"
+
                                 value={formatMeasurement(
                                     flight.verticalRateMps,
                                     60 / 0.3048,
                                     "ft/min"
                                 )}
+
                             />
 
                             <DetailRow
+
                                 label="Telemetry source"
+
                                 value={telemetryProvider}
+
                             />
 
                             <DetailRow
+
                                 label="Position age"
+
                                 value={ageLabel}
+
                             />
 
                         </dl>
@@ -2009,64 +2737,9 @@ export default function FlightInformationPanel({
 
                         {/* TRAJECTORY LEGEND */}
 
-                        <div
-                            className="
-                                space-y-2
-                                rounded-md
-                                border border-slate-200
-                                bg-slate-50 p-2.5
-                                text-[10px]
-                                text-slate-600
-                            "
-                        >
-
-                            <div className="flex items-center gap-2">
-
-                                <span
-                                    className="
-                                        w-7 shrink-0
-                                        border-t-2
-                                        border-amber-600
-                                    "
-                                />
-
-                                Recorded trajectory
-
-                            </div>
-
-                            {route && (
-
-                                <div className="flex items-center gap-2">
-
-                                    <span
-                                        className="
-                                            w-7 shrink-0
-                                            border-t-2
-                                            border-dashed
-                                            border-amber-600
-                                        "
-                                    />
-
-                                    Estimated remaining route
-
-                                </div>
-
-                            )}
-
-                            <p
-                                className="
-                                    border-t border-slate-200
-                                    pt-2 leading-relaxed
-                                    text-slate-500
-                                "
-                            >
-                                Recording begins on aircraft selection.
-                                Positions may be extrapolated between
-                                observations. Estimated routes are not
-                                verified flight plans.
-                            </p>
-
-                        </div>
+                        <TrajectoryLegend
+                            hasRoute={route !== null}
+                        />
 
                     </section>
 
@@ -2076,7 +2749,7 @@ export default function FlightInformationPanel({
 
 
             {/* ================================= */}
-            {/* FIXED COMPACT FOOTER */}
+            {/* FIXED TELEMETRY FOOTER */}
             {/* ================================= */}
 
             <footer
@@ -2087,17 +2760,21 @@ export default function FlightInformationPanel({
                     border-t border-slate-200
                     bg-slate-50
                     px-3 py-2
-                    text-[10px]
-                    text-slate-500
+                    text-[10px] text-slate-500
                 "
             >
 
+                {/* OBSERVATION AGE */}
+
                 <span
+
+                    title="Age of last received aircraft position"
+
                     className="
                         flex min-w-0
                         items-center gap-1.5
                     "
-                    title="Age of last received aircraft position"
+
                 >
 
                     <Icon
@@ -2106,10 +2783,15 @@ export default function FlightInformationPanel({
                     />
 
                     <span className="tabular-nums">
+
                         {ageLabel}
+
                     </span>
 
                 </span>
+
+
+                {/* TELEMETRY PROVIDER */}
 
                 <span
                     className="
@@ -2127,6 +2809,26 @@ export default function FlightInformationPanel({
                 </span>
 
             </footer>
+
+
+            {/* MOBILE MAP ATTRIBUTION */}
+
+            <MobileMapAttribution />
+
+
+            {/* SAFE AREA WHEN CARTO IS DISABLED */}
+
+            {!process.env.NEXT_PUBLIC_CARTO_API_KEY && (
+
+                <div
+                    className="
+                        shrink-0 bg-slate-50
+                        pb-[env(safe-area-inset-bottom)]
+                        sm:hidden
+                    "
+                />
+
+            )}
 
         </aside>
 

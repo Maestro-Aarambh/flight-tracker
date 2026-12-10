@@ -58,12 +58,19 @@ function ToolbarButton({
 
     return (
         <button
+
             type="button"
+
             title={label}
+
             aria-label={label}
+
             aria-expanded={expanded}
+
             disabled={disabled}
+
             onClick={onClick}
+
             className={`
                 flex h-11 w-11
                 items-center justify-center
@@ -76,14 +83,18 @@ function ToolbarButton({
                 disabled:opacity-40
                 ${
                     active
+
                         ? "bg-blue-100 text-blue-800"
+
                         : "text-slate-700 hover:bg-slate-100 hover:text-blue-800"
                 }
             `}
+
         >
             {children}
         </button>
     );
+
 }
 
 
@@ -107,6 +118,7 @@ function PlusIcon() {
             <path d="M12 5v14M5 12h14" />
         </svg>
     );
+
 }
 
 
@@ -126,6 +138,7 @@ function MinusIcon() {
             <path d="M5 12h14" />
         </svg>
     );
+
 }
 
 
@@ -154,6 +167,7 @@ function GlobeIcon() {
             <path d="M3 12h18M5 7h14M5 17h14" />
         </svg>
     );
+
 }
 
 
@@ -197,6 +211,7 @@ function SettingsIcon() {
             />
         </svg>
     );
+
 }
 
 
@@ -216,6 +231,7 @@ function CloseIcon() {
             <path d="m6 6 12 12M18 6 6 18" />
         </svg>
     );
+
 }
 
 
@@ -227,7 +243,7 @@ export default function CameraControlPanel() {
 
 
     // ======================================
-    // SUBSCRIBE TO CAMERA DISTANCE
+    // CAMERA DISTANCE SUBSCRIPTION
     // ======================================
 
     const distance = useSyncExternalStore(
@@ -290,6 +306,7 @@ export default function CameraControlPanel() {
         );
 
         setDraft(null);
+
     }
 
 
@@ -350,6 +367,7 @@ export default function CameraControlPanel() {
             setDraft(null);
 
             return;
+
         }
 
         applyDistance(Number(value));
@@ -366,14 +384,14 @@ export default function CameraControlPanel() {
         <aside
             aria-label="Camera controls"
             className="
-                absolute bottom-6 right-4 z-50
+                absolute bottom-10 right-3 z-50
                 flex items-end gap-3
-                sm:right-6
+                sm:bottom-6 sm:right-6
             "
         >
 
             {/* ================================= */}
-            {/* EXPANDABLE PRECISION PANEL */}
+            {/* DESKTOP PRECISION PANEL */}
             {/* ================================= */}
 
             {expanded && (
@@ -381,6 +399,7 @@ export default function CameraControlPanel() {
                 <section
                     className="
                         absolute bottom-0 right-full mr-3
+                        hidden
                         w-[280px]
                         max-w-[calc(100vw-6rem)]
                         max-h-[55dvh]
@@ -390,6 +409,9 @@ export default function CameraControlPanel() {
                         bg-white
                         text-slate-800
                         shadow-lg
+                        sm:block
+                        [scrollbar-width:thin]
+                        [scrollbar-color:#cbd5e1_transparent]
                     "
                 >
 
@@ -414,7 +436,6 @@ export default function CameraControlPanel() {
                             <SettingsIcon />
 
                             Camera controls
-
                         </div>
 
                         <button
@@ -437,7 +458,6 @@ export default function CameraControlPanel() {
                     {/* PANEL CONTENT */}
 
                     <div className="space-y-4 p-4">
-
 
                         {/* CAMERA DISTANCE */}
 
@@ -476,6 +496,7 @@ export default function CameraControlPanel() {
                         <div className="space-y-2">
 
                             <input
+
                                 type="range"
 
                                 aria-label="Camera distance"
@@ -502,13 +523,13 @@ export default function CameraControlPanel() {
                                     w-full cursor-pointer
                                     accent-blue-700
                                 "
+
                             />
 
                             <div
                                 className="
                                     flex justify-between
-                                    font-mono
-                                    text-[10px]
+                                    font-mono text-[10px]
                                     text-slate-500
                                 "
                             >
@@ -526,7 +547,7 @@ export default function CameraControlPanel() {
                         </div>
 
 
-                        {/* PRECISE DISTANCE INPUT */}
+                        {/* EXACT DISTANCE INPUT */}
 
                         <form
                             onSubmit={handleSubmit}
@@ -534,6 +555,7 @@ export default function CameraControlPanel() {
                         >
 
                             <input
+
                                 type="number"
 
                                 aria-label="Exact camera distance"
@@ -580,6 +602,7 @@ export default function CameraControlPanel() {
                                     focus:ring-2
                                     focus:ring-blue-100
                                 "
+
                             />
 
                             <button
@@ -606,8 +629,7 @@ export default function CameraControlPanel() {
                             <p
                                 className="
                                     text-[10px]
-                                    font-semibold
-                                    uppercase
+                                    font-semibold uppercase
                                     tracking-wider
                                     text-slate-500
                                 "
@@ -633,6 +655,7 @@ export default function CameraControlPanel() {
                                 ].map((preset) => (
 
                                     <button
+
                                         key={preset.label}
 
                                         type="button"
@@ -653,10 +676,13 @@ export default function CameraControlPanel() {
                                                     distance -
                                                     preset.value
                                                 ) < 0.005
+
                                                     ? "border-blue-200 bg-blue-50 text-blue-800"
+
                                                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                                             }
                                         `}
+
                                     >
                                         {preset.label}
                                     </button>
@@ -678,16 +704,14 @@ export default function CameraControlPanel() {
                                     rounded-md
                                     border border-slate-200
                                     bg-slate-50
-                                    p-3
-                                    text-[11px]
+                                    p-3 text-[11px]
                                 "
                             >
 
                                 <p
                                     className="
                                         mb-2 font-semibold
-                                        uppercase
-                                        tracking-wide
+                                        uppercase tracking-wide
                                         text-slate-500
                                     "
                                 >
@@ -746,18 +770,17 @@ export default function CameraControlPanel() {
 
 
             {/* ================================= */}
-            {/* COMPACT CAMERA TOOLBAR */}
+            {/* RESPONSIVE CAMERA TOOLBAR */}
             {/* ================================= */}
 
             <div
                 className="
                     flex flex-col items-center
-                    gap-1
-                    rounded-lg
+                    gap-0.5 rounded-lg
                     border border-slate-300
-                    bg-white
-                    p-1
+                    bg-white p-0.5
                     shadow-md
+                    sm:gap-1 sm:p-1
                 "
             >
 
@@ -777,6 +800,9 @@ export default function CameraControlPanel() {
                 >
                     <PlusIcon />
                 </ToolbarButton>
+
+
+                <div className="h-px w-8 bg-slate-200" />
 
 
                 {/* ZOOM OUT */}
@@ -810,30 +836,43 @@ export default function CameraControlPanel() {
                 </ToolbarButton>
 
 
-                <div className="h-px w-8 bg-slate-200" />
+                {/* DESKTOP-ONLY SEPARATOR */}
+
+                <div
+                    className="
+                        hidden h-px w-8
+                        bg-slate-200 sm:block
+                    "
+                />
 
 
-                {/* PRECISION CONTROLS */}
+                {/* DESKTOP-ONLY PRECISION CONTROL */}
 
-                <ToolbarButton
+                <div className="hidden sm:contents">
 
-                    label={
-                        expanded
-                            ? "Hide precision controls"
-                            : "Show precision controls"
-                    }
+                    <ToolbarButton
 
-                    active={expanded}
+                        label={
+                            expanded
 
-                    expanded={expanded}
+                                ? "Hide precision controls"
 
-                    onClick={() =>
-                        setExpanded(previous => !previous)
-                    }
+                                : "Show precision controls"
+                        }
 
-                >
-                    <SettingsIcon />
-                </ToolbarButton>
+                        active={expanded}
+
+                        expanded={expanded}
+
+                        onClick={() =>
+                            setExpanded(previous => !previous)
+                        }
+
+                    >
+                        <SettingsIcon />
+                    </ToolbarButton>
+
+                </div>
 
             </div>
 
