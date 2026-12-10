@@ -10,9 +10,12 @@
     "test": "playwright test",
     "test:api": "playwright test tests/api.spec.ts",
     "test:performance": "playwright test tests/performance.spec.ts",
+    "test:aircraft": "playwright test tests/aircraft.spec.ts",
+    "test:responsive": "playwright test tests/responsive.spec.ts",
+    "test:functional": "playwright test tests/aircraft.spec.ts tests/responsive.spec.ts",
     "test:report": "playwright show-report",
     "test:ui": "playwright test --ui"
-  },
+},
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
