@@ -4,6 +4,8 @@ import {
     useEffect,
     useRef,
     useState,
+    useId,
+    type KeyboardEvent,
 } from "react";
 
 import { z } from "zod";
@@ -14,7 +16,13 @@ import {
 } from "@/lib/flight";
 
 
+// ==========================================
+// CONFIGURATION
+// ==========================================
+
 const SEARCH_DEBOUNCE_MS = 350;
+
+const VALID_QUERY = /^[A-Z0-9]{2,16}$/;
 
 const SearchResponseSchema = z.object({
 
@@ -29,23 +37,39 @@ const SearchResponseSchema = z.object({
 });
 
 
-interface FlightSearchProps {
+// ==========================================
+// TYPES
+// ==========================================
 
+interface FlightSearchProps {
     onAircraftSelect: (flight: Flight) => void;
+}
+
+
+// ==========================================
+// NORMALIZE SEARCH QUERY
+// ==========================================
+
+function normalizeQuery(value: string): string {
+
+    return value
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, "");
 
 }
 
 
 // ==========================================
-// SEARCH ICON
+// SVG ICONS
 // ==========================================
 
 function SearchIcon() {
 
     return (
         <svg
-            width="19"
-            height="19"
+            width="20"
+            height="20"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
@@ -62,16 +86,12 @@ function SearchIcon() {
 }
 
 
-// ==========================================
-// AIRCRAFT ICON
-// ==========================================
-
 function AircraftIcon() {
 
     return (
         <svg
-            width="20"
-            height="20"
+            width="21"
+            height="21"
             viewBox="0 0 24 24"
             fill="currentColor"
             aria-hidden="true"
@@ -93,34 +113,124 @@ function AircraftIcon() {
 }
 
 
+function CloseIcon() {
+
+    return (
+        <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+    );
+
+}
+
+
+function ChevronIcon() {
+
+    return (
+        <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+        >
+            <path d="m9 18 6-6-6-6" />
+        </svg>
+    );
+
+}
+
+
+function DatabaseIcon() {
+
+    return (
+        <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+        >
+            <ellipse cx="12" cy="5" rx="8" ry="3" />
+
+            <path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5" />
+
+            <path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3" />
+        </svg>
+    );
+
+}
+
+
 // ==========================================
 // MAIN SEARCH COMPONENT
 // ==========================================
 
 export default function FlightSearch({
+
     onAircraftSelect,
+
 }: FlightSearchProps) {
 
-    const containerRef = useRef<HTMLDivElement>(null);
 
-    const inputRef = useRef<HTMLInputElement>(null);
+    // ======================================
+    // REFS
+    // ======================================
 
-    const [query, setQuery] = useState("");
+    const containerRef =
+        useRef<HTMLDivElement>(null);
 
-    const [results, setResults] = useState<Flight[]>([]);
+    const inputRef =
+        useRef<HTMLInputElement>(null);
 
-    const [loading, setLoading] = useState(false);
+    const resultsRef =
+        useRef<HTMLDivElement>(null);
 
-    const [error, setError] = useState<string | null>(null);
+    const listId = useId();
 
-    const [open, setOpen] = useState(false);
 
-    const [activeIndex, setActiveIndex] = useState(-1);
+    // ======================================
+    // LOCAL STATE
+    // ======================================
 
-    const normalizedQuery = query
-        .trim()
-        .toUpperCase()
-        .replace(/\s+/g, "");
+    const [query, setQuery] =
+        useState("");
+
+    const [results, setResults] =
+        useState<Flight[]>([]);
+
+    const [loading, setLoading] =
+        useState(false);
+
+    const [error, setError] =
+        useState<string | null>(null);
+
+    const [open, setOpen] =
+        useState(false);
+
+    const [activeIndex, setActiveIndex] =
+        useState(-1);
+
+    const normalizedQuery =
+        normalizeQuery(query);
+
+    const validQuery =
+        VALID_QUERY.test(normalizedQuery);
 
 
     // ======================================
@@ -129,15 +239,12 @@ export default function FlightSearch({
 
     useEffect(() => {
 
-        if (!open || normalizedQuery.length < 2) {
+        if (!open || !validQuery) {
             return;
         }
 
-        if (!/^[A-Z0-9]{2,16}$/.test(normalizedQuery)) {
-            return;
-        }
-
-        const controller = new AbortController();
+        const controller =
+            new AbortController();
 
         const timer = setTimeout(async () => {
 
@@ -158,16 +265,21 @@ export default function FlightSearch({
                 if (!response.ok) {
 
                     throw new Error(
+
                         response.status === 503
-                            ? "Live aircraft data is unavailable"
-                            : "Aircraft search failed"
+
+                            ? "Live aircraft data is unavailable."
+
+                            : "Unable to complete aircraft search."
+
                     );
 
                 }
 
-                const data = SearchResponseSchema.parse(
-                    await response.json()
-                );
+                const data =
+                    SearchResponseSchema.parse(
+                        await response.json()
+                    );
 
                 if (controller.signal.aborted) {
                     return;
@@ -188,9 +300,13 @@ export default function FlightSearch({
                 setResults([]);
 
                 setError(
+
                     error instanceof Error
+
                         ? error.message
-                        : "Unable to search aircraft"
+
+                        : "Unable to search aircraft."
+
                 );
 
             } finally {
@@ -211,24 +327,36 @@ export default function FlightSearch({
 
         };
 
-    }, [normalizedQuery, open]);
+    }, [
+        normalizedQuery,
+        validQuery,
+        open,
+    ]);
 
 
     // ======================================
-    // CLOSE WHEN CLICKING OUTSIDE
+    // CLOSE ON OUTSIDE CLICK
     // ======================================
 
     useEffect(() => {
 
-        function handleOutsideClick(event: PointerEvent) {
+        function handleOutsideClick(
+            event: PointerEvent
+        ) {
 
             if (
                 containerRef.current &&
+
                 event.target instanceof Node &&
-                !containerRef.current.contains(event.target)
+
+                !containerRef.current.contains(
+                    event.target
+                )
             ) {
 
                 setOpen(false);
+
+                inputRef.current?.blur();
 
             }
 
@@ -252,17 +380,43 @@ export default function FlightSearch({
 
 
     // ======================================
+    // KEYBOARD SELECTION VISIBILITY
+    // ======================================
+
+    useEffect(() => {
+
+        if (activeIndex < 0) {
+            return;
+        }
+
+        const activeResult =
+            resultsRef.current?.children[activeIndex];
+
+        activeResult?.scrollIntoView({
+            block: "nearest",
+            behavior: "auto",
+        });
+
+    }, [activeIndex]);
+
+
+    // ======================================
     // CHANGE SEARCH QUERY
     // ======================================
 
     function handleQueryChange(value: string) {
 
-        const normalized = value
-            .trim()
-            .toUpperCase()
-            .replace(/\s+/g, "");
+        const nextQuery =
+            normalizeQuery(value);
 
         setQuery(value);
+
+        if (
+            nextQuery === normalizedQuery &&
+            open
+        ) {
+            return;
+        }
 
         setResults([]);
 
@@ -273,14 +427,37 @@ export default function FlightSearch({
         setOpen(true);
 
         setLoading(
-            /^[A-Z0-9]{2,16}$/.test(normalized)
+            VALID_QUERY.test(nextQuery)
         );
 
     }
 
 
     // ======================================
-    // SELECT RESULT
+    // OPEN SEARCH
+    // ======================================
+
+    function openSearch() {
+
+        if (open) {
+            return;
+        }
+
+        setResults([]);
+
+        setError(null);
+
+        setActiveIndex(-1);
+
+        setLoading(validQuery);
+
+        setOpen(true);
+
+    }
+
+
+    // ======================================
+    // SELECT AIRCRAFT
     // ======================================
 
     function selectAircraft(flight: Flight) {
@@ -290,8 +467,11 @@ export default function FlightSearch({
         setLoading(false);
 
         setQuery(
+
             flight.callsign?.trim() ||
+
             flight.icao24.toUpperCase()
+
         );
 
         setResults([]);
@@ -333,7 +513,7 @@ export default function FlightSearch({
     // ======================================
 
     function handleKeyDown(
-        event: React.KeyboardEvent<HTMLInputElement>
+        event: KeyboardEvent<HTMLInputElement>
     ) {
 
         if (event.key === "Escape") {
@@ -346,7 +526,23 @@ export default function FlightSearch({
 
         }
 
-        if (!open || results.length === 0) {
+        if (
+            event.key === "ArrowDown" &&
+            !open
+        ) {
+
+            event.preventDefault();
+
+            openSearch();
+
+            return;
+
+        }
+
+        if (
+            !open ||
+            results.length === 0
+        ) {
             return;
         }
 
@@ -354,11 +550,13 @@ export default function FlightSearch({
 
             event.preventDefault();
 
-            setActiveIndex((previous) =>
+            setActiveIndex(previous =>
+
                 Math.min(
                     previous + 1,
                     results.length - 1
                 )
+
             );
 
         }
@@ -367,7 +565,7 @@ export default function FlightSearch({
 
             event.preventDefault();
 
-            setActiveIndex((previous) =>
+            setActiveIndex(previous =>
                 Math.max(previous - 1, 0)
             );
 
@@ -378,7 +576,9 @@ export default function FlightSearch({
             event.preventDefault();
 
             const index =
-                activeIndex >= 0 ? activeIndex : 0;
+                activeIndex >= 0
+                    ? activeIndex
+                    : 0;
 
             const flight = results[index];
 
@@ -398,31 +598,48 @@ export default function FlightSearch({
     return (
 
         <div
+
             ref={containerRef}
+
             className="
-                absolute right-4 top-4 z-[60]
-                w-[340px]
-                max-w-[calc(100%-2rem)]
+                absolute inset-x-3 top-3 z-[60]
+                w-auto
+
+                sm:inset-x-auto
+                sm:right-6 sm:top-4
+                sm:w-[350px]
+                sm:max-w-[calc(100%-2rem)]
             "
+
         >
 
+            {/* ================================= */}
             {/* SEARCH INPUT */}
+            {/* ================================= */}
 
             <div
-                className="
+                className={`
                     flex items-center gap-3
-                    rounded-md border
-                    border-neutral-300
-                    bg-[#fafafa]
-                    px-3 py-3
-                    text-neutral-700
-                    shadow-md
-                "
+                    rounded-xl border
+                    bg-white px-3 py-2.5
+                    text-slate-700
+                    shadow-sm
+                    transition-colors
+                    sm:rounded-lg sm:py-3
+                    ${
+                        open
+
+                            ? "border-blue-300 ring-2 ring-blue-100"
+
+                            : "border-slate-300 hover:border-slate-400"
+                    }
+                `}
             >
 
-                <span className="shrink-0 text-neutral-500">
+                <span className="shrink-0 text-slate-500">
                     <SearchIcon />
                 </span>
+
 
                 <input
 
@@ -430,37 +647,61 @@ export default function FlightSearch({
 
                     type="text"
 
+                    role="combobox"
+
+                    aria-label="Search aircraft"
+
+                    aria-autocomplete="list"
+
+                    aria-expanded={open}
+
+                    aria-controls={
+                        open ? listId : undefined
+                    }
+
+                    aria-activedescendant={
+                        open &&
+                        activeIndex >= 0 &&
+                        activeIndex < results.length
+
+                            ? `${listId}-${activeIndex}`
+
+                            : undefined
+                    }
+
                     value={query}
 
                     maxLength={20}
 
                     autoComplete="off"
 
+                    autoCapitalize="characters"
+
+                    enterKeyHint="search"
+
                     spellCheck={false}
 
                     placeholder="Search callsign or ICAO24"
-
-                    aria-label="Search aircraft"
 
                     onChange={(event) =>
                         handleQueryChange(event.target.value)
                     }
 
-                    onFocus={() =>
-                        handleQueryChange(query)
-                    }
+                    onFocus={openSearch}
 
                     onKeyDown={handleKeyDown}
 
                     className="
                         min-w-0 flex-1
                         bg-transparent
-                        text-sm text-neutral-900
+                        text-base text-slate-800
                         outline-none
-                        placeholder:text-neutral-500
+                        placeholder:text-slate-500
+                        sm:text-sm
                     "
 
                 />
+
 
                 {query && (
 
@@ -473,26 +714,15 @@ export default function FlightSearch({
                         onClick={clearSearch}
 
                         className="
-                            shrink-0 rounded-sm
-                            p-1 text-neutral-500
-                            hover:bg-neutral-200
-                            hover:text-neutral-900
+                            shrink-0 rounded-md
+                            p-1 text-slate-500
+                            transition-colors
+                            hover:bg-slate-100
+                            hover:text-slate-800
                         "
 
                     >
-
-                        <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.8"
-                            aria-hidden="true"
-                        >
-                            <path d="m6 6 12 12M18 6 6 18" />
-                        </svg>
-
+                        <CloseIcon />
                     </button>
 
                 )}
@@ -500,129 +730,216 @@ export default function FlightSearch({
             </div>
 
 
+            {/* ================================= */}
             {/* SEARCH DROPDOWN */}
+            {/* ================================= */}
 
             {open && (
 
                 <div
                     className="
                         mt-2 overflow-hidden
-                        rounded-md border
-                        border-neutral-300
-                        bg-[#fafafa]
-                        text-neutral-900
+                        rounded-lg border
+                        border-slate-300
+                        bg-white
+                        text-slate-800
                         shadow-lg
                     "
                 >
 
                     {/* SEARCH HEADER */}
 
-                    <div
+                    <header
                         className="
-                            border-b border-neutral-200
-                            px-3 py-2
-                            text-[10px] font-medium
-                            uppercase tracking-wide
-                            text-neutral-500
+                            flex items-center
+                            justify-between gap-2
+                            border-b border-slate-200
+                            bg-slate-50
+                            px-4 py-3
                         "
                     >
-                        Global aircraft search
-                    </div>
 
-
-                    {/* SEARCH HINT */}
-
-                    {normalizedQuery.length < 2 && (
-
-                        <p className="px-4 py-5 text-xs text-neutral-500">
-
-                            Enter at least two characters.
-                            Search by callsign or ICAO24.
-
-                        </p>
-
-                    )}
-
-
-                    {/* INVALID QUERY */}
-
-                    {normalizedQuery.length >= 2 &&
-                        !/^[A-Z0-9]{2,16}$/.test(
-                            normalizedQuery
-                        ) && (
-
-                            <p className="px-4 py-5 text-xs text-neutral-500">
-
-                                Enter a valid aircraft identifier.
-
-                            </p>
-
-                        )}
-
-
-                    {/* LOADING */}
-
-                    {loading && (
-
-                        <div
+                        <span
                             className="
-                                flex items-center gap-3
-                                px-4 py-5
-                                text-xs text-neutral-500
+                                text-[10px]
+                                font-semibold uppercase
+                                tracking-wider
+                                text-slate-600
                             "
                         >
+                            Global aircraft search
+                        </span>
+
+                        {!loading && !error && validQuery && (
 
                             <span
                                 className="
-                                    h-4 w-4 animate-spin
-                                    rounded-full
-                                    border-2 border-neutral-300
-                                    border-t-neutral-700
+                                    text-[11px]
+                                    tabular-nums
+                                    text-slate-500
                                 "
-                            />
+                            >
+                                {results.length} aircraft
+                            </span>
 
-                            Searching aircraft...
+                        )}
 
-                        </div>
-
-                    )}
-
-
-                    {/* ERROR */}
-
-                    {!loading && error && (
-
-                        <p className="px-4 py-5 text-xs text-neutral-600">
-                            {error}
-                        </p>
-
-                    )}
+                    </header>
 
 
-                    {/* NO RESULTS */}
+                    {/* STATUS MESSAGES */}
 
-                    {!loading &&
-                        !error &&
-                        /^[A-Z0-9]{2,16}$/.test(normalizedQuery) &&
-                        results.length === 0 && (
+                    <div aria-live="polite">
+
+                        {/* SEARCH HINT */}
+
+                        {normalizedQuery.length < 2 && (
 
                             <div className="px-4 py-5">
 
-                                <p className="text-xs font-medium">
-                                    No aircraft found
+                                <p
+                                    className="
+                                        text-sm font-medium
+                                        text-slate-700
+                                    "
+                                >
+                                    Find an aircraft
                                 </p>
 
                                 <p
                                     className="
-                                        mt-1 text-[11px]
+                                        mt-1 text-xs
                                         leading-relaxed
-                                        text-neutral-500
+                                        text-slate-500
+                                    "
+                                >
+                                    Enter at least two characters.
+                                    Search using a callsign or
+                                    ICAO24 identifier.
+                                </p>
+
+                                <div
+                                    className="
+                                        mt-3 flex flex-wrap
+                                        gap-2
                                     "
                                 >
 
-                                    No matching aircraft exists
-                                    in the latest telemetry snapshot.
+                                    {["IGO", "BAW", "80156D"].map(
 
+                                        example => (
+
+                                            <button
+
+                                                key={example}
+
+                                                type="button"
+
+                                                onClick={() => {
+
+                                                    inputRef.current?.focus();
+
+                                                    handleQueryChange(example);
+
+                                                }}
+
+                                                className="
+                                                    rounded-md
+                                                    border border-slate-200
+                                                    bg-slate-50
+                                                    px-2.5 py-1.5
+                                                    font-mono text-[11px]
+                                                    text-slate-600
+                                                    hover:border-blue-200
+                                                    hover:bg-blue-50
+                                                    hover:text-blue-800
+                                                "
+
+                                            >
+                                                {example}
+                                            </button>
+
+                                        )
+
+                                    )}
+
+                                </div>
+
+                            </div>
+
+                        )}
+
+
+                        {/* INVALID QUERY */}
+
+                        {normalizedQuery.length >= 2 &&
+                            !validQuery && (
+
+                                <p
+                                    className="
+                                        px-4 py-5 text-xs
+                                        leading-relaxed
+                                        text-slate-600
+                                    "
+                                >
+                                    Enter a valid aircraft identifier
+                                    containing letters and numbers.
+                                </p>
+
+                            )}
+
+
+                        {/* LOADING */}
+
+                        {loading && validQuery && (
+
+                            <div
+                                className="
+                                    flex items-center gap-3
+                                    px-4 py-5
+                                    text-xs text-slate-600
+                                "
+                            >
+
+                                <span
+                                    className="
+                                        h-4 w-4 animate-spin
+                                        rounded-full
+                                        border-2 border-blue-100
+                                        border-t-blue-700
+                                    "
+                                />
+
+                                Searching aircraft...
+
+                            </div>
+
+                        )}
+
+
+                        {/* ERROR */}
+
+                        {!loading && error && (
+
+                            <div
+                                className="
+                                    px-4 py-5
+                                    text-xs leading-relaxed
+                                    text-slate-600
+                                "
+                            >
+
+                                <p
+                                    className="
+                                        font-medium
+                                        text-slate-800
+                                    "
+                                >
+                                    Search unavailable
+                                </p>
+
+                                <p className="mt-1">
+                                    {error}
                                 </p>
 
                             </div>
@@ -630,18 +947,94 @@ export default function FlightSearch({
                         )}
 
 
+                        {/* NO RESULTS */}
+
+                        {!loading &&
+                            !error &&
+                            validQuery &&
+                            results.length === 0 && (
+
+                                <div
+                                    className="
+                                        flex flex-col items-center
+                                        px-4 py-7 text-center
+                                    "
+                                >
+
+                                    <div
+                                        className="
+                                            mb-3 grid h-11 w-11
+                                            place-items-center
+                                            rounded-lg
+                                            bg-slate-100
+                                            text-slate-400
+                                        "
+                                    >
+                                        <SearchIcon />
+                                    </div>
+
+                                    <p
+                                        className="
+                                            text-sm font-medium
+                                            text-slate-800
+                                        "
+                                    >
+                                        No aircraft found
+                                    </p>
+
+                                    <p
+                                        className="
+                                            mt-1 max-w-[240px]
+                                            text-xs leading-relaxed
+                                            text-slate-500
+                                        "
+                                    >
+                                        No matching aircraft exists
+                                        in the latest telemetry snapshot.
+                                    </p>
+
+                                </div>
+
+                            )}
+
+                    </div>
+
+
+                    {/* ================================= */}
                     {/* SEARCH RESULTS */}
+                    {/* ================================= */}
 
-                    {!loading && results.length > 0 && (
+                    <div
 
-                        <div className="max-h-[400px] overflow-y-auto">
+                        ref={resultsRef}
 
-                            {results.map((flight, index) => {
+                        id={listId}
+
+                        role="listbox"
+
+                        aria-label="Matching aircraft"
+
+                        className="
+                            max-h-[min(320px,40dvh)]
+                            overflow-y-auto
+                            overscroll-contain
+                            [scrollbar-width:thin]
+                            [scrollbar-color:#cbd5e1_transparent]
+
+                            sm:max-h-[min(400px,45dvh)]
+                        "
+
+                    >
+
+                        {!loading && results.map(
+
+                            (flight, index) => {
 
                                 const isActive =
                                     index === activeIndex;
 
                                 const speed =
+
                                     flight.velocityMps !== null
 
                                         ? Math.round(
@@ -657,7 +1050,15 @@ export default function FlightSearch({
 
                                         key={flight.icao24}
 
+                                        id={`${listId}-${index}`}
+
                                         type="button"
+
+                                        role="option"
+
+                                        aria-selected={isActive}
+
+                                        tabIndex={-1}
 
                                         onClick={() =>
                                             selectAircraft(flight)
@@ -668,17 +1069,19 @@ export default function FlightSearch({
                                         }
 
                                         className={`
-                                            flex w-full items-center
-                                            gap-3 border-b
-                                            border-neutral-200
+                                            flex w-full
+                                            items-center gap-3
+                                            border-b border-slate-100
                                             px-3 py-3
                                             text-left
                                             transition-colors
                                             last:border-b-0
                                             ${
                                                 isActive
-                                                    ? "bg-neutral-200"
-                                                    : "hover:bg-neutral-100"
+
+                                                    ? "bg-blue-50"
+
+                                                    : "bg-white hover:bg-slate-50"
                                             }
                                         `}
 
@@ -688,11 +1091,11 @@ export default function FlightSearch({
 
                                         <span
                                             className="
-                                                flex h-10 w-10
-                                                shrink-0 items-center
-                                                justify-center
+                                                grid h-10 w-10
+                                                shrink-0
+                                                place-items-center
                                                 rounded-md
-                                                bg-[#e8edf3]
+                                                bg-blue-100
                                                 text-[#164e9b]
                                             "
                                         >
@@ -707,12 +1110,14 @@ export default function FlightSearch({
                                             <span
                                                 className="
                                                     block truncate
-                                                    text-sm font-semibold
-                                                    text-neutral-900
+                                                    text-sm
+                                                    font-semibold
+                                                    text-slate-800
                                                 "
                                             >
 
                                                 {flight.callsign?.trim() ||
+
                                                     flight.icao24.toUpperCase()}
 
                                             </span>
@@ -721,11 +1126,12 @@ export default function FlightSearch({
                                                 className="
                                                     mt-1 block truncate
                                                     text-[11px]
-                                                    text-neutral-500
+                                                    text-slate-500
                                                 "
                                             >
 
                                                 {flight.originCountry ||
+
                                                     "Unknown country"}
 
                                                 {" · "}
@@ -744,59 +1150,103 @@ export default function FlightSearch({
                                             <span
                                                 className="
                                                     block text-xs
-                                                    font-medium
+                                                    font-semibold
                                                     tabular-nums
+                                                    text-slate-700
                                                 "
                                             >
 
                                                 {speed !== null
+
                                                     ? `${speed} kt`
+
                                                     : "—"}
 
                                             </span>
 
                                             <span
                                                 className="
-                                                    mt-1 block
+                                                    mt-1 flex
+                                                    items-center
+                                                    justify-end gap-1
                                                     text-[10px]
-                                                    text-neutral-500
+                                                    text-slate-500
                                                 "
                                             >
 
+                                                <span
+                                                    className={`
+                                                        h-1.5 w-1.5
+                                                        rounded-full
+                                                        ${
+                                                            flight.onGround
+
+                                                                ? "bg-slate-400"
+
+                                                                : "bg-blue-600"
+                                                        }
+                                                    `}
+                                                />
+
                                                 {flight.onGround
+
                                                     ? "On ground"
+
                                                     : "Airborne"}
 
                                             </span>
 
                                         </span>
 
+
+                                        {/* SELECT INDICATOR */}
+
+                                        <span
+                                            className={`
+                                                shrink-0
+                                                ${
+                                                    isActive
+
+                                                        ? "text-blue-700"
+
+                                                        : "text-slate-400"
+                                                }
+                                            `}
+                                        >
+                                            <ChevronIcon />
+                                        </span>
+
                                     </button>
 
                                 );
 
-                            })}
+                            }
 
-                        </div>
+                        )}
 
-                    )}
+                    </div>
 
 
                     {/* SEARCH FOOTER */}
 
-                    <div
+                    <footer
                         className="
-                            border-t border-neutral-200
-                            bg-neutral-100
-                            px-3 py-2
+                            flex items-center gap-2
+                            border-t border-slate-200
+                            bg-slate-50
+                            px-3 py-2.5
                             text-[10px]
-                            text-neutral-500
+                            text-slate-500
                         "
                     >
 
-                        Searching the latest global telemetry snapshot
+                        <span className="shrink-0">
+                            <DatabaseIcon />
+                        </span>
 
-                    </div>
+                        Latest global telemetry snapshot
+
+                    </footer>
 
                 </div>
 

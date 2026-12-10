@@ -4,6 +4,7 @@ import {
     useState,
     useSyncExternalStore,
     type FormEvent,
+    type ReactNode,
 } from "react";
 
 import {
@@ -17,18 +18,233 @@ import {
 import { RENDER_CONFIG } from "@/lib/render-config";
 
 
+// ==========================================
 // CONFIGURATION
+// ==========================================
 
 const CAMERA_CONFIG = RENDER_CONFIG.camera;
 
 const AIRCRAFT_CONFIG = RENDER_CONFIG.aircraft;
 
+const EARTH_RADIUS = 5;
 
-// CAMERA CONTROL PANEL
+const ZOOM_FACTOR = 0.7;
+
+const SHOW_DEBUG =
+    process.env.NEXT_PUBLIC_ENABLE_PERF_MONITOR === "true";
+
+
+// ==========================================
+// TOOLBAR BUTTON
+// ==========================================
+
+interface ToolbarButtonProps {
+    label: string;
+    children: ReactNode;
+    onClick: () => void;
+    active?: boolean;
+    disabled?: boolean;
+    expanded?: boolean;
+}
+
+function ToolbarButton({
+    label,
+    children,
+    onClick,
+    active = false,
+    disabled = false,
+    expanded,
+}: ToolbarButtonProps) {
+
+    return (
+        <button
+
+            type="button"
+
+            title={label}
+
+            aria-label={label}
+
+            aria-expanded={expanded}
+
+            disabled={disabled}
+
+            onClick={onClick}
+
+            className={`
+                flex h-11 w-11
+                items-center justify-center
+                rounded-md
+                transition-colors
+                focus-visible:outline-2
+                focus-visible:outline-blue-600
+                focus-visible:outline-offset-2
+                disabled:cursor-not-allowed
+                disabled:opacity-40
+                ${
+                    active
+
+                        ? "bg-blue-100 text-blue-800"
+
+                        : "text-slate-700 hover:bg-slate-100 hover:text-blue-800"
+                }
+            `}
+
+        >
+            {children}
+        </button>
+    );
+
+}
+
+
+// ==========================================
+// SVG ICONS
+// ==========================================
+
+function PlusIcon() {
+
+    return (
+        <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <path d="M12 5v14M5 12h14" />
+        </svg>
+    );
+
+}
+
+
+function MinusIcon() {
+
+    return (
+        <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <path d="M5 12h14" />
+        </svg>
+    );
+
+}
+
+
+function GlobeIcon() {
+
+    return (
+        <svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <circle cx="12" cy="12" r="9" />
+
+            <ellipse
+                cx="12"
+                cy="12"
+                rx="4"
+                ry="9"
+            />
+
+            <path d="M3 12h18M5 7h14M5 17h14" />
+        </svg>
+    );
+
+}
+
+
+function SettingsIcon() {
+
+    return (
+        <svg
+            width="19"
+            height="19"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <path d="M4 6h16M4 12h16M4 18h16" />
+
+            <circle
+                cx="8"
+                cy="6"
+                r="2"
+                fill="currentColor"
+                stroke="none"
+            />
+
+            <circle
+                cx="16"
+                cy="12"
+                r="2"
+                fill="currentColor"
+                stroke="none"
+            />
+
+            <circle
+                cx="10"
+                cy="18"
+                r="2"
+                fill="currentColor"
+                stroke="none"
+            />
+        </svg>
+    );
+
+}
+
+
+function CloseIcon() {
+
+    return (
+        <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+            aria-hidden="true"
+        >
+            <path d="m6 6 12 12M18 6 6 18" />
+        </svg>
+    );
+
+}
+
+
+// ==========================================
+// MAIN CAMERA CONTROL PANEL
+// ==========================================
 
 export default function CameraControlPanel() {
 
-    // SUBSCRIBE TO ACTUAL CAMERA DISTANCE
+
+    // ======================================
+    // CAMERA DISTANCE SUBSCRIPTION
+    // ======================================
 
     const distance = useSyncExternalStore(
         subscribeCameraDistance,
@@ -37,16 +253,20 @@ export default function CameraControlPanel() {
     );
 
 
-    // LOCAL UI STATE
+    // ======================================
+    // LOCAL STATE
+    // ======================================
 
-    const [collapsed, setCollapsed] =
+    const [expanded, setExpanded] =
         useState(false);
 
     const [draft, setDraft] =
         useState<string | null>(null);
 
 
-    // CALCULATE TARGET AIRCRAFT SIZE
+    // ======================================
+    // CAMERA METRICS
+    // ======================================
 
     const zoomRatio = Math.min(
         1,
@@ -64,16 +284,16 @@ export default function CameraControlPanel() {
     );
 
     const targetPixelSize =
-
         AIRCRAFT_CONFIG.minPixelSize +
-
         (
             AIRCRAFT_CONFIG.maxPixelSize -
             AIRCRAFT_CONFIG.minPixelSize
         ) * Math.pow(zoomRatio, 3);
 
 
-    // APPLY EXACT DISTANCE
+    // ======================================
+    // APPLY CAMERA DISTANCE
+    // ======================================
 
     function applyDistance(value: number) {
 
@@ -81,16 +301,57 @@ export default function CameraControlPanel() {
             return;
         }
 
-        const nextDistance =
-            clampCameraDistance(value);
-
-        requestCameraDistance(nextDistance);
+        requestCameraDistance(
+            clampCameraDistance(value)
+        );
 
         setDraft(null);
+
     }
 
 
-    // HANDLE NUMERIC INPUT
+    // ======================================
+    // PROPORTIONAL ZOOM
+    // ======================================
+
+    function zoomIn() {
+
+        const altitude =
+            distance - EARTH_RADIUS;
+
+        applyDistance(
+            EARTH_RADIUS +
+            altitude * ZOOM_FACTOR
+        );
+
+    }
+
+
+    function zoomOut() {
+
+        const altitude =
+            distance - EARTH_RADIUS;
+
+        applyDistance(
+            EARTH_RADIUS +
+            altitude / ZOOM_FACTOR
+        );
+
+    }
+
+
+    function globalView() {
+
+        applyDistance(
+            CAMERA_CONFIG.maxDistance
+        );
+
+    }
+
+
+    // ======================================
+    // EXACT DISTANCE INPUT
+    // ======================================
 
     function handleSubmit(
         event: FormEvent<HTMLFormElement>
@@ -106,359 +367,514 @@ export default function CameraControlPanel() {
             setDraft(null);
 
             return;
+
         }
 
         applyDistance(Number(value));
+
     }
 
 
+    // ======================================
     // RENDER
+    // ======================================
 
     return (
 
         <aside
+            aria-label="Camera controls"
             className="
-                absolute bottom-6 right-6 z-50
-                w-[300px] max-w-[calc(100%-3rem)]
-                rounded-xl
-                border border-slate-700/70
-                bg-[#090d15]/95
-                text-slate-200
-                shadow-xl
-                backdrop-blur-md
+                absolute bottom-10 right-3 z-50
+                flex items-end gap-3
+                sm:bottom-6 sm:right-6
             "
-            aria-label="Precision camera controls"
         >
 
-            {/* PANEL HEADER */}
+            {/* ================================= */}
+            {/* DESKTOP PRECISION PANEL */}
+            {/* ================================= */}
 
-            <button
-                type="button"
-                onClick={() =>
-                    setCollapsed(!collapsed)
-                }
-                aria-expanded={!collapsed}
-                aria-controls="camera-panel-content"
-                className="
-                    flex w-full items-center
-                    justify-between
-                    px-4 py-3
-                "
-            >
+            {expanded && (
 
-                <div className="flex items-center gap-2">
-
-                    <svg
-                        width="17"
-                        height="17"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                    >
-                        <path d="M4 7h16" />
-                        <path d="M4 12h16" />
-                        <path d="M4 17h16" />
-
-                        <circle
-                            cx="8"
-                            cy="7"
-                            r="2"
-                            fill="#090d15"
-                        />
-
-                        <circle
-                            cx="16"
-                            cy="12"
-                            r="2"
-                            fill="#090d15"
-                        />
-
-                        <circle
-                            cx="10"
-                            cy="17"
-                            r="2"
-                            fill="#090d15"
-                        />
-                    </svg>
-
-                    <span className="text-sm font-medium">
-                        Camera Controls
-                    </span>
-
-                </div>
-
-                <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    className={
-                        collapsed
-                            ? "rotate-180"
-                            : ""
-                    }
-                >
-                    <path d="m6 15 6-6 6 6" />
-                </svg>
-
-            </button>
-
-
-            {!collapsed && (
-
-                <div
-                    id="camera-panel-content"
+                <section
                     className="
-                        space-y-4
-                        border-t border-slate-800
-                        p-4
+                        absolute bottom-0 right-full mr-3
+                        hidden
+                        w-[280px]
+                        max-w-[calc(100vw-6rem)]
+                        max-h-[55dvh]
+                        overflow-y-auto
+                        rounded-lg
+                        border border-slate-300
+                        bg-white
+                        text-slate-800
+                        shadow-lg
+                        sm:block
+                        [scrollbar-width:thin]
+                        [scrollbar-color:#cbd5e1_transparent]
                     "
                 >
 
-                    {/* ACTUAL CAMERA DISTANCE */}
+                    {/* PANEL HEADER */}
 
-                    <div
+                    <header
                         className="
                             flex items-center
                             justify-between
+                            border-b border-slate-200
+                            bg-slate-50
+                            px-4 py-3
                         "
                     >
-
-                        <span className="text-xs text-slate-400">
-                            Camera Distance
-                        </span>
-
-                        <span
-                            className="
-                                font-mono text-xl
-                                text-cyan-400
-                                tabular-nums
-                            "
-                        >
-                            {distance.toFixed(3)}
-                        </span>
-
-                    </div>
-
-
-                    {/* PRECISION SLIDER */}
-
-                    <div className="space-y-2">
-
-                        <input
-                            type="range"
-                            aria-label="Camera distance slider"
-
-                            min={CAMERA_CONFIG.minDistance}
-                            max={CAMERA_CONFIG.maxDistance}
-
-                            step={0.001}
-
-                            value={distance}
-
-                            onChange={(event) =>
-                                applyDistance(
-                                    Number(event.target.value)
-                                )
-                            }
-
-                            className="
-                                w-full cursor-pointer
-                                accent-cyan-400
-                            "
-                        />
 
                         <div
                             className="
-                                flex justify-between
-                                font-mono text-[10px]
+                                flex items-center gap-2
+                                text-sm font-semibold
+                            "
+                        >
+                            <SettingsIcon />
+
+                            Camera controls
+                        </div>
+
+                        <button
+                            type="button"
+                            aria-label="Close precision controls"
+                            onClick={() => setExpanded(false)}
+                            className="
+                                rounded p-1
                                 text-slate-500
+                                hover:bg-slate-200
+                                hover:text-slate-800
+                            "
+                        >
+                            <CloseIcon />
+                        </button>
+
+                    </header>
+
+
+                    {/* PANEL CONTENT */}
+
+                    <div className="space-y-4 p-4">
+
+                        {/* CAMERA DISTANCE */}
+
+                        <div
+                            className="
+                                flex items-center
+                                justify-between
                             "
                         >
 
-                            <span>
-                                {CAMERA_CONFIG.minDistance.toFixed(3)}
+                            <span
+                                className="
+                                    text-xs font-medium
+                                    text-slate-600
+                                "
+                            >
+                                Camera distance
                             </span>
 
-                            <span>
-                                {CAMERA_CONFIG.maxDistance.toFixed(3)}
+                            <span
+                                className="
+                                    font-mono text-xl
+                                    font-semibold
+                                    tabular-nums
+                                    text-blue-800
+                                "
+                            >
+                                {distance.toFixed(3)}
                             </span>
 
                         </div>
 
-                    </div>
 
+                        {/* DISTANCE SLIDER */}
 
-                    {/* EXACT NUMERIC INPUT */}
+                        <div className="space-y-2">
 
-                    <form
-                        onSubmit={handleSubmit}
-                        className="flex gap-2"
-                    >
+                            <input
 
-                        <input
-                            type="number"
-                            aria-label="Exact camera distance"
+                                type="range"
 
-                            min={CAMERA_CONFIG.minDistance}
-                            max={CAMERA_CONFIG.maxDistance}
+                                aria-label="Camera distance"
 
-                            step={0.001}
-
-                            required
-
-                            value={
-                                draft ??
-                                distance.toFixed(3)
-                            }
-
-                            onChange={(event) =>
-                                setDraft(event.target.value)
-                            }
-
-                            onKeyDown={(event) => {
-
-                                if (event.key === "Escape") {
-
-                                    setDraft(null);
-
+                                min={
+                                    CAMERA_CONFIG.minDistance
                                 }
 
-                            }}
-
-                            className="
-                                min-w-0 flex-1 rounded-md
-                                border border-slate-700
-                                bg-[#101722]
-                                px-3 py-2
-                                font-mono text-sm
-                                outline-none
-                                focus:border-cyan-400
-                            "
-                        />
-
-                        <button
-                            type="submit"
-                            className="
-                                rounded-md
-                                bg-cyan-400/10
-                                px-4 py-2
-                                text-xs font-medium
-                                text-cyan-400
-                                hover:bg-cyan-400/20
-                            "
-                        >
-                            Apply
-                        </button>
-
-                    </form>
-
-
-                    {/* CAMERA PRESETS */}
-
-                    <div className="grid grid-cols-3 gap-2">
-
-                        <button
-                            type="button"
-
-                            onClick={() =>
-                                applyDistance(
-                                    CAMERA_CONFIG.minDistance
-                                )
-                            }
-
-                            className="
-                                rounded-md
-                                border border-slate-700
-                                py-2 text-xs
-                                hover:border-cyan-400
-                            "
-                        >
-                            Close-up
-                        </button>
-
-                        <button
-                            type="button"
-
-                            onClick={() =>
-                                applyDistance(10)
-                            }
-
-                            className="
-                                rounded-md
-                                border border-slate-700
-                                py-2 text-xs
-                                hover:border-cyan-400
-                            "
-                        >
-                            Regional
-                        </button>
-
-                        <button
-                            type="button"
-
-                            onClick={() =>
-                                applyDistance(
+                                max={
                                     CAMERA_CONFIG.maxDistance
-                                )
-                            }
+                                }
 
-                            className="
-                                rounded-md
-                                border border-slate-700
-                                py-2 text-xs
-                                hover:border-cyan-400
-                            "
+                                step={0.001}
+
+                                value={distance}
+
+                                onChange={(event) =>
+                                    applyDistance(
+                                        Number(event.target.value)
+                                    )
+                                }
+
+                                className="
+                                    w-full cursor-pointer
+                                    accent-blue-700
+                                "
+
+                            />
+
+                            <div
+                                className="
+                                    flex justify-between
+                                    font-mono text-[10px]
+                                    text-slate-500
+                                "
+                            >
+
+                                <span>
+                                    {CAMERA_CONFIG.minDistance.toFixed(3)}
+                                </span>
+
+                                <span>
+                                    {CAMERA_CONFIG.maxDistance.toFixed(3)}
+                                </span>
+
+                            </div>
+
+                        </div>
+
+
+                        {/* EXACT DISTANCE INPUT */}
+
+                        <form
+                            onSubmit={handleSubmit}
+                            className="flex gap-2"
                         >
-                            Global
-                        </button>
+
+                            <input
+
+                                type="number"
+
+                                aria-label="Exact camera distance"
+
+                                min={
+                                    CAMERA_CONFIG.minDistance
+                                }
+
+                                max={
+                                    CAMERA_CONFIG.maxDistance
+                                }
+
+                                step={0.001}
+
+                                required
+
+                                value={
+                                    draft ??
+                                    distance.toFixed(3)
+                                }
+
+                                onChange={(event) =>
+                                    setDraft(event.target.value)
+                                }
+
+                                onKeyDown={(event) => {
+
+                                    if (event.key === "Escape") {
+                                        setDraft(null);
+                                    }
+
+                                }}
+
+                                className="
+                                    min-w-0 flex-1
+                                    rounded-md
+                                    border border-slate-300
+                                    bg-slate-50
+                                    px-3 py-2
+                                    font-mono text-sm
+                                    text-slate-800
+                                    outline-none
+                                    focus:border-blue-500
+                                    focus:ring-2
+                                    focus:ring-blue-100
+                                "
+
+                            />
+
+                            <button
+                                type="submit"
+                                className="
+                                    rounded-md
+                                    bg-blue-700
+                                    px-4 py-2
+                                    text-xs font-semibold
+                                    text-white
+                                    hover:bg-blue-800
+                                "
+                            >
+                                Apply
+                            </button>
+
+                        </form>
+
+
+                        {/* CAMERA PRESETS */}
+
+                        <div className="space-y-2">
+
+                            <p
+                                className="
+                                    text-[10px]
+                                    font-semibold uppercase
+                                    tracking-wider
+                                    text-slate-500
+                                "
+                            >
+                                View presets
+                            </p>
+
+                            <div className="grid grid-cols-3 gap-2">
+
+                                {[
+                                    {
+                                        label: "Close-up",
+                                        value: CAMERA_CONFIG.minDistance,
+                                    },
+                                    {
+                                        label: "Regional",
+                                        value: 10,
+                                    },
+                                    {
+                                        label: "Global",
+                                        value: CAMERA_CONFIG.maxDistance,
+                                    },
+                                ].map((preset) => (
+
+                                    <button
+
+                                        key={preset.label}
+
+                                        type="button"
+
+                                        onClick={() =>
+                                            applyDistance(
+                                                preset.value
+                                            )
+                                        }
+
+                                        className={`
+                                            rounded-md border
+                                            py-2 text-xs
+                                            font-medium
+                                            transition-colors
+                                            ${
+                                                Math.abs(
+                                                    distance -
+                                                    preset.value
+                                                ) < 0.005
+
+                                                    ? "border-blue-200 bg-blue-50 text-blue-800"
+
+                                                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                                            }
+                                        `}
+
+                                    >
+                                        {preset.label}
+                                    </button>
+
+                                ))}
+
+                            </div>
+
+                        </div>
+
+
+                        {/* DEVELOPMENT METRICS */}
+
+                        {SHOW_DEBUG && (
+
+                            <div
+                                className="
+                                    space-y-2
+                                    rounded-md
+                                    border border-slate-200
+                                    bg-slate-50
+                                    p-3 text-[11px]
+                                "
+                            >
+
+                                <p
+                                    className="
+                                        mb-2 font-semibold
+                                        uppercase tracking-wide
+                                        text-slate-500
+                                    "
+                                >
+                                    Rendering diagnostics
+                                </p>
+
+                                <div className="flex justify-between">
+
+                                    <span className="text-slate-600">
+                                        Target aircraft size
+                                    </span>
+
+                                    <span className="font-mono text-slate-800">
+                                        {targetPixelSize.toFixed(2)} px
+                                    </span>
+
+                                </div>
+
+                                <div className="flex justify-between">
+
+                                    <span className="text-slate-600">
+                                        Zoom ratio
+                                    </span>
+
+                                    <span className="font-mono text-slate-800">
+                                        {(zoomRatio * 100).toFixed(1)}%
+                                    </span>
+
+                                </div>
+
+                            </div>
+
+                        )}
 
                     </div>
 
 
-                    {/* DEBUG INFORMATION */}
+                    {/* FOOTER */}
 
-                    <div
+                    <footer
                         className="
-                            space-y-2
-                            border-t border-slate-800
-                            pt-3 text-xs
+                            border-t border-slate-200
+                            bg-slate-50
+                            px-4 py-2.5
+                            text-[10px]
+                            leading-relaxed
+                            text-slate-600
                         "
                     >
+                        Scroll to zoom. Drag to rotate the globe.
+                    </footer>
 
-                        <div className="flex justify-between">
+                </section>
 
-                            <span className="text-slate-500">
-                                Target aircraft size
-                            </span>
+            )}
 
-                            <span className="font-mono">
-                                {targetPixelSize.toFixed(2)} px
-                            </span>
 
-                        </div>
+            {/* ================================= */}
+            {/* RESPONSIVE CAMERA TOOLBAR */}
+            {/* ================================= */}
 
-                        <div className="flex justify-between">
+            <div
+                className="
+                    flex flex-col items-center
+                    gap-0.5 rounded-lg
+                    border border-slate-300
+                    bg-white p-0.5
+                    shadow-md
+                    sm:gap-1 sm:p-1
+                "
+            >
 
-                            <span className="text-slate-500">
-                                Zoom ratio
-                            </span>
+                {/* ZOOM IN */}
 
-                            <span className="font-mono">
-                                {(zoomRatio * 100).toFixed(1)}%
-                            </span>
+                <ToolbarButton
 
-                        </div>
+                    label="Zoom in"
 
-                    </div>
+                    onClick={zoomIn}
+
+                    disabled={
+                        distance <=
+                        CAMERA_CONFIG.minDistance + 0.001
+                    }
+
+                >
+                    <PlusIcon />
+                </ToolbarButton>
+
+
+                <div className="h-px w-8 bg-slate-200" />
+
+
+                {/* ZOOM OUT */}
+
+                <ToolbarButton
+
+                    label="Zoom out"
+
+                    onClick={zoomOut}
+
+                    disabled={
+                        distance >=
+                        CAMERA_CONFIG.maxDistance - 0.001
+                    }
+
+                >
+                    <MinusIcon />
+                </ToolbarButton>
+
+
+                <div className="h-px w-8 bg-slate-200" />
+
+
+                {/* GLOBAL VIEW */}
+
+                <ToolbarButton
+                    label="Global view"
+                    onClick={globalView}
+                >
+                    <GlobeIcon />
+                </ToolbarButton>
+
+
+                {/* DESKTOP-ONLY SEPARATOR */}
+
+                <div
+                    className="
+                        hidden h-px w-8
+                        bg-slate-200 sm:block
+                    "
+                />
+
+
+                {/* DESKTOP-ONLY PRECISION CONTROL */}
+
+                <div className="hidden sm:contents">
+
+                    <ToolbarButton
+
+                        label={
+                            expanded
+
+                                ? "Hide precision controls"
+
+                                : "Show precision controls"
+                        }
+
+                        active={expanded}
+
+                        expanded={expanded}
+
+                        onClick={() =>
+                            setExpanded(previous => !previous)
+                        }
+
+                    >
+                        <SettingsIcon />
+                    </ToolbarButton>
 
                 </div>
 
-            )}
+            </div>
 
         </aside>
 

@@ -42,7 +42,7 @@ export const RENDER_CONFIG = {
     },
 
     scene: {
-        backgroundColor: "#171717",
+        backgroundColor: "#e2e8f0",
     },
 
     reconciliation: {
