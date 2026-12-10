@@ -37,6 +37,7 @@ credentials.json
 aircraft-persistence-context.txt
 flight-search-context.txt
 aircraft-follow-context.txt
+automation-context.txt
 follow-source.txt
 # vercel
 .vercel
@@ -45,3 +46,10 @@ follow-source.txt
 *.tsbuildinfo
 next-env.d.ts
 *.log
+# Automated test output
+/playwright-report/
+/test-results/
+/playwright/.cache/
+
+# Temporary source exports
+/automation-context.txt
