@@ -8,7 +8,7 @@ services:
 
   redis:
 
-    image: "${REDIS_IMAGE:-redis:7}"
+    image: "${REDIS_IMAGE:-redis:7-alpine}"
 
     restart: unless-stopped
 
@@ -94,27 +94,7 @@ services:
       - airspace-network
 
     healthcheck:
-
-      test:
-        - CMD
-        - node
-        - -e
-        - >-
-          const Redis = require('ioredis');
-          const redis = new Redis(process.env.REDIS_URL, {
-            connectTimeout: 3000,
-            maxRetriesPerRequest: 1
-          });
-          redis.ttl('flights:latest')
-          .then(ttl => {
-            redis.disconnect();
-            process.exit(ttl > 0 ? 0 : 1);
-          })
-          .catch(() => {
-            redis.disconnect();
-            process.exit(1);
-          });
-
+      test: ["CMD", "node", "dist/healthcheck.cjs"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -237,6 +237,9 @@ importers:
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: ^10
         version: 10.16.0(jiti@2.7.0)
