@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import {
+    useEffect,
+    useState,
+    type ReactNode,
+} from "react";
 
 import type { Flight } from "@/lib/flight";
 
@@ -11,9 +15,9 @@ import type {
 } from "@/lib/aircraft-details";
 
 
-// =============================================
-// COMPONENT PROPS
-// =============================================
+// ==========================================
+// TYPES
+// ==========================================
 
 interface FlightInformationPanelProps {
     flight: Flight;
@@ -25,16 +29,203 @@ interface FlightInformationPanelProps {
     onToggleFollowing: () => void;
 }
 
+type PanelTab = "overview" | "aircraft" | "technical";
 
-// =============================================
+type IconName =
+    | "plane"
+    | "close"
+    | "follow"
+    | "altitude"
+    | "speed"
+    | "compass"
+    | "vertical"
+    | "clock"
+    | "image"
+    | "external"
+    | "location"
+    | "radio"
+    | "info";
+
+
+// ==========================================
+// SVG ICON SYSTEM
+// ==========================================
+
+function Icon({
+    name,
+    className = "h-5 w-5",
+}: {
+    name: IconName;
+    className?: string;
+}) {
+
+    const paths: Record<IconName, ReactNode> = {
+
+        plane: (
+            <path
+                fill="currentColor"
+                stroke="none"
+                d="
+                    M12 2
+                    c1 0 1.5 1 1.5 2.5
+                    V9 L22 14 V16
+                    L13.5 13.5 V19
+                    L17 21 V22 L12 21
+                    L7 22 V21 L10.5 19
+                    V13.5 L2 16 V14
+                    L10.5 9 V4.5
+                    C10.5 3 11 2 12 2
+                "
+            />
+        ),
+
+        close: (
+            <path d="m6 6 12 12M18 6 6 18" />
+        ),
+
+        follow: (
+            <>
+                <circle cx="12" cy="12" r="7" />
+                <circle cx="12" cy="12" r="2" />
+
+                <path d="
+                    M12 2v5
+                    m0 10v5
+                    M2 12h5
+                    m10 0h5
+                " />
+            </>
+        ),
+
+        altitude: (
+            <>
+                <path d="M12 19V4m-5 5 5-5 5 5" />
+                <path d="M4 21h16" />
+            </>
+        ),
+
+        speed: (
+            <>
+                <path d="
+                    M4.9 19
+                    a10 10 0 1 1 14.2 0
+                    Z
+                " />
+
+                <path d="m12 14 4-5" />
+                <circle cx="12" cy="14" r="1" />
+            </>
+        ),
+
+        compass: (
+            <>
+                <circle cx="12" cy="12" r="9" />
+                <path d="m16 8-3 5-5 3 3-5Z" />
+            </>
+        ),
+
+        vertical: (
+            <>
+                <path d="M8 3v18m-4-14 4-4 4 4" />
+
+                <path d="
+                    M16 21V3
+                    m-4 14 4 4 4-4
+                " />
+            </>
+        ),
+
+        clock: (
+            <>
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+            </>
+        ),
+
+        image: (
+            <>
+                <rect
+                    x="3"
+                    y="3"
+                    width="18"
+                    height="18"
+                    rx="2"
+                />
+
+                <circle cx="8.5" cy="8.5" r="1.5" />
+
+                <path d="m21 15-5-5L5 21" />
+            </>
+        ),
+
+        external: (
+            <>
+                <path d="M13 5h6v6M19 5l-9 9" />
+                <path d="M19 13v6H5V5h6" />
+            </>
+        ),
+
+        location: (
+            <>
+                <path d="
+                    M20 10
+                    c0 6-8 11-8 11
+                    S4 16 4 10
+                    a8 8 0 1 1 16 0
+                " />
+
+                <circle cx="12" cy="10" r="2.5" />
+            </>
+        ),
+
+        radio: (
+            <>
+                <circle cx="12" cy="12" r="2" />
+
+                <path d="
+                    M8 8a5.7 5.7 0 0 0 0 8
+                    M16 8a5.7 5.7 0 0 1 0 8
+                    M4.5 4.5a10.6 10.6 0 0 0 0 15
+                    M19.5 4.5a10.6 10.6 0 0 1 0 15
+                " />
+            </>
+        ),
+
+        info: (
+            <>
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v6m0-10v.5" />
+            </>
+        ),
+
+    };
+
+    return (
+        <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={className}
+            aria-hidden="true"
+        >
+            {paths[name]}
+        </svg>
+    );
+
+}
+
+
+// ==========================================
 // FORMAT MEASUREMENTS
-// =============================================
+// ==========================================
 
-function formatMeasurement(
+function formatNumber(
     value: number | null,
-    multiplier: number,
-    unit: string,
-    decimals = 0
+    multiplier = 1,
+    decimals = 0,
 ): string {
 
     if (
@@ -44,54 +235,113 @@ function formatMeasurement(
         return "—";
     }
 
-    const formatted = (value * multiplier)
-        .toLocaleString("en-US", {
+    return (value * multiplier).toLocaleString(
+        "en-US",
+        {
             minimumFractionDigits: decimals,
             maximumFractionDigits: decimals,
-        });
+        }
+    );
+
+}
+
+
+function formatMeasurement(
+    value: number | null,
+    multiplier: number,
+    unit: string,
+    decimals = 0,
+): string {
+
+    const formatted = formatNumber(
+        value,
+        multiplier,
+        decimals
+    );
+
+    if (formatted === "—") {
+        return formatted;
+    }
 
     return unit === "°"
         ? `${formatted}°`
         : `${formatted} ${unit}`;
+
 }
 
 
-// =============================================
-// AIRCRAFT SVG ICON
-// =============================================
+// ==========================================
+// OBSERVED DISTANCE TO DESTINATION
+// ==========================================
 
-function AircraftIcon({
-    className = "h-6 w-6",
-}: {
-    className?: string;
-}) {
+function getDestinationDistance(
+    flight: Flight,
+    route: FlightRouteDetails,
+): number | null {
+
+    const latitude = flight.latitude;
+    const longitude = flight.longitude;
+
+    const destinationLatitude =
+        route.destination.latitude;
+
+    const destinationLongitude =
+        route.destination.longitude;
+
+    if (
+        ![
+            latitude,
+            longitude,
+            destinationLatitude,
+            destinationLongitude,
+        ].every(Number.isFinite)
+    ) {
+        return null;
+    }
+
+    if (
+        Math.abs(latitude) > 90 ||
+        Math.abs(destinationLatitude) > 90 ||
+        Math.abs(longitude) > 180 ||
+        Math.abs(destinationLongitude) > 180
+    ) {
+        return null;
+    }
+
+    const radians = Math.PI / 180;
+
+    const lat1 = latitude * radians;
+
+    const lat2 = destinationLatitude * radians;
+
+    const deltaLat = lat2 - lat1;
+
+    const deltaLon =
+        (destinationLongitude - longitude) *
+        radians;
+
+    const a =
+        Math.sin(deltaLat / 2) ** 2 +
+        Math.cos(lat1) *
+        Math.cos(lat2) *
+        Math.sin(deltaLon / 2) ** 2;
 
     return (
-        <svg
-            className={className}
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-        >
-            <path d="
-                M12 2
-                c1 0 1.5 1 1.5 2.5
-                V9 L22 14 V16
-                L13.5 13.5 V19
-                L17 21 V22 L12 21
-                L7 22 V21 L10.5 19
-                V13.5 L2 16 V14
-                L10.5 9 V4.5
-                C10.5 3 11 2 12 2
-            " />
-        </svg>
+        2 *
+        6371 *
+        Math.asin(
+            Math.sqrt(
+                Math.min(1, Math.max(0, a))
+            )
+        )
     );
+
 }
 
 
-// =============================================
-// AIRCRAFT PHOTOGRAPH
-// =============================================
+// ==========================================
+// COMPACT AIRCRAFT PHOTOGRAPH
+// ==========================================
 
 function AircraftPhotograph({
     photo,
@@ -103,209 +353,249 @@ function AircraftPhotograph({
 
     const [failed, setFailed] = useState(false);
 
-
-    // LOADING STATE
-
-    if (loading) {
-
-        return (
-            <div
-                className="
-                    flex h-24 items-center
-                    justify-center
-                    border-y border-neutral-200
-                    bg-neutral-100
-                    text-xs text-neutral-500
-                "
-            >
-                Loading aircraft photograph...
-            </div>
-        );
-    }
-
-
-    // PHOTOGRAPH UNAVAILABLE
-
-    if (!photo || failed) {
-
-        return (
-            <div
-                className="
-                    flex items-center
-                    justify-center gap-2
-                    border-y border-neutral-200
-                    bg-neutral-100
-                    px-4 py-5
-                    text-neutral-500
-                "
-            >
-
-                <svg
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    aria-hidden="true"
-                >
-                    <rect
-                        x="3"
-                        y="3"
-                        width="18"
-                        height="18"
-                        rx="2"
-                    />
-
-                    <circle
-                        cx="8.5"
-                        cy="8.5"
-                        r="1.5"
-                    />
-
-                    <path d="m21 15-5-5L5 21" />
-                </svg>
-
-                <span className="text-xs">
-                    Aircraft photograph unavailable
-                </span>
-
-            </div>
-        );
-    }
-
-
-    // IDENTIFY PHOTOGRAPH PROVIDER
-
     const providerName =
-        photo.provider === "airport-data"
+        photo?.provider === "airport-data"
             ? "Airport-Data.com"
             : "Planespotters.net";
 
-
-    // ACTUAL AIRCRAFT PHOTOGRAPH
-
     return (
+        <figure className="w-[112px] shrink-0">
 
-        <figure className="border-y border-neutral-200">
-
-            <a
-                href={photo.sourceUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block"
-                aria-label={`View aircraft photograph on ${providerName}`}
-            >
-
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-
-                <img
-                    src={photo.url}
-                    alt="Photograph of the selected aircraft"
-                    onError={() => setFailed(true)}
-                    referrerPolicy="no-referrer"
-                    className="
-                        aspect-video w-full
-                        object-contain
-                        bg-neutral-100
-                    "
-                />
-
-            </a>
-
-
-            {/* DYNAMIC PHOTOGRAPH ATTRIBUTION */}
-
-            <figcaption
+            <div
                 className="
-                    flex flex-wrap items-center
-                    gap-x-1
-                    px-3 py-2
-                    text-[10px]
-                    text-neutral-500
+                    relative aspect-[4/3]
+                    overflow-hidden rounded-md
+                    border border-slate-200
+                    bg-slate-100
                 "
             >
 
-                {photo.photographer && (
-                    <span>
-                        © {photo.photographer}
-                        {" · "}
-                    </span>
+                {loading ? (
+
+                    <div
+                        className="
+                            flex h-full flex-col
+                            items-center justify-center
+                            gap-2 text-slate-500
+                        "
+                    >
+                        <span
+                            className="
+                                h-4 w-4 animate-spin
+                                rounded-full border-2
+                                border-blue-100
+                                border-t-blue-700
+                            "
+                        />
+
+                        <span className="text-[9px]">
+                            Loading photo
+                        </span>
+                    </div>
+
+                ) : photo && !failed ? (
+
+                    <a
+                        href={photo.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="View aircraft photograph"
+                        className="block h-full"
+                    >
+
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+
+                        <img
+                            src={photo.url}
+                            alt="Selected aircraft"
+                            referrerPolicy="no-referrer"
+                            onError={() => setFailed(true)}
+                            className="
+                                h-full w-full
+                                object-contain
+                            "
+                        />
+
+                    </a>
+
+                ) : (
+
+                    <div
+                        className="
+                            flex h-full flex-col
+                            items-center justify-center
+                            gap-1.5 text-slate-400
+                        "
+                    >
+
+                        <Icon
+                            name="image"
+                            className="h-6 w-6"
+                        />
+
+                        <span className="text-[9px] text-slate-500">
+                            No photograph
+                        </span>
+
+                    </div>
+
                 )}
 
-                <span>Photo source:</span>
+            </div>
 
-                <a
-                    href={photo.sourceUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+            {photo && !failed && !loading && (
+
+                <figcaption
                     className="
-                        inline-flex items-center
-                        gap-1 underline
-                        hover:text-neutral-900
+                        mt-1 text-[9px]
+                        leading-tight
+                        text-slate-500
                     "
                 >
 
-                    {providerName}
+                    {photo.photographer && (
 
-                    <svg
-                        width="10"
-                        height="10"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        aria-hidden="true"
+                        <p className="break-words">
+                            © {photo.photographer}
+                        </p>
+
+                    )}
+
+                    <a
+                        href={photo.sourceUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={providerName}
+                        className="
+                            flex items-center gap-1
+                            hover:text-blue-800
+                            hover:underline
+                        "
                     >
-                        <path d="M13 5h6v6M19 5l-9 9" />
-                        <path d="M19 13v6H5V5h6" />
-                    </svg>
 
-                </a>
+                        <span className="truncate">
+                            {providerName}
+                        </span>
 
-            </figcaption>
+                        <Icon
+                            name="external"
+                            className="h-2.5 w-2.5 shrink-0"
+                        />
+
+                    </a>
+
+                </figcaption>
+
+            )}
 
         </figure>
     );
+
 }
 
 
-// =============================================
-// MEASUREMENT COMPONENT
-// =============================================
+// ==========================================
+// COMPACT TELEMETRY TILE
+// ==========================================
 
-function Measurement({
+function TelemetryTile({
+    icon,
     label,
     value,
+    unit,
 }: {
+    icon: IconName;
     label: string;
     value: string;
+    unit: string;
 }) {
 
     return (
-        <div className="space-y-1">
 
-            <p className="text-[11px] text-neutral-500">
-                {label}
-            </p>
+        <div
+            title={label}
+            className="
+                flex min-w-0
+                items-center gap-2.5
+                rounded-md
+                border border-slate-200
+                bg-slate-50
+                px-2.5 py-2.5
+            "
+        >
 
-            <p
+            <span
                 className="
-                    text-lg font-semibold
-                    tabular-nums text-neutral-900
+                    shrink-0 text-slate-500
                 "
             >
-                {value}
-            </p>
+
+                <Icon
+                    name={icon}
+                    className="h-5 w-5"
+                />
+
+            </span>
+
+            <div className="min-w-0 flex-1">
+
+                <p
+                    className="
+                        text-[10px]
+                        leading-tight
+                        text-slate-600
+                    "
+                >
+                    {label}
+                </p>
+
+                <div
+                    className="
+                        mt-0.5 flex flex-wrap
+                        items-baseline
+                        gap-x-1
+                    "
+                >
+
+                    <span
+                        className="
+                            text-base font-semibold
+                            leading-tight
+                            tracking-tight
+                            tabular-nums
+                            text-slate-800
+                        "
+                    >
+                        {value}
+                    </span>
+
+                    {value !== "—" && (
+
+                        <span
+                            className="
+                                text-[10px]
+                                text-slate-500
+                            "
+                        >
+                            {unit}
+                        </span>
+
+                    )}
+
+                </div>
+
+            </div>
 
         </div>
+
     );
+
 }
 
 
-// =============================================
-// DETAIL ROW
-// =============================================
+// ==========================================
+// COMPACT DETAIL ROW
+// ==========================================
 
 function DetailRow({
     label,
@@ -316,225 +606,337 @@ function DetailRow({
 }) {
 
     return (
+
         <div
             className="
-                flex items-center
-                justify-between gap-4
+                flex items-start
+                justify-between gap-3
+                border-b border-slate-100
                 py-2 text-xs
+                last:border-b-0
             "
         >
 
-            <span className="text-neutral-500">
-                {label}
-            </span>
-
-            <span
+            <dt
                 className="
-                    text-right font-medium
-                    tabular-nums text-neutral-800
+                    shrink-0 text-slate-500
                 "
             >
-                {value}
-            </span>
+                {label}
+            </dt>
+
+            <dd
+                className="
+                    min-w-0 break-words
+                    text-right font-medium
+                    tabular-nums
+                    text-slate-800
+                "
+            >
+                {value || "—"}
+            </dd>
 
         </div>
+
     );
+
 }
 
 
-// =============================================
-// TRAJECTORY LEGEND
-// =============================================
+// ==========================================
+// COMPACT ROUTE CARD
+// ==========================================
 
-function TrajectoryLegend({
-    hasRoute,
+function RouteCard({
+    flight,
+    route,
+    loading,
 }: {
-    hasRoute: boolean;
+    flight: Flight;
+    route: FlightRouteDetails | null;
+    loading: boolean;
 }) {
+
+    if (loading) {
+
+        return (
+            <div
+                className="
+                    flex items-center gap-2
+                    rounded-md
+                    border border-slate-200
+                    bg-slate-50
+                    p-3 text-xs text-slate-500
+                "
+            >
+                <Icon
+                    name="location"
+                    className="h-4 w-4"
+                />
+
+                Loading flight route...
+            </div>
+        );
+
+    }
+
+    if (!route) {
+
+        return (
+            <div
+                className="
+                    flex items-center gap-2
+                    rounded-md
+                    border border-slate-200
+                    bg-slate-50
+                    p-3 text-xs text-slate-500
+                "
+            >
+                <Icon
+                    name="location"
+                    className="h-4 w-4"
+                />
+
+                Flight route unavailable
+            </div>
+        );
+
+    }
+
+    const distance =
+        getDestinationDistance(flight, route);
 
     return (
 
         <div
             className="
-                mt-4 space-y-2
-                text-[10px]
-                text-neutral-500
+                rounded-md
+                border border-slate-200
+                bg-slate-50
+                px-3 py-2.5
             "
         >
 
-            {/* RECORDED TRAJECTORY */}
+            <div
+                className="
+                    grid
+                    grid-cols-[1fr_76px_1fr]
+                    items-center gap-2
+                "
+            >
 
-            <div className="flex items-center gap-2">
+                {/* DEPARTURE */}
 
-                <span
-                    className="
-                        w-7 shrink-0
-                        border-t-2
-                        border-amber-600
-                    "
-                />
+                <div
+                    className="min-w-0"
+                    title={route.origin.name}
+                >
 
-                Recorded aircraft trajectory
-
-            </div>
-
-
-            {/* ESTIMATED REMAINING ROUTE */}
-
-            {hasRoute && (
-
-                <div className="flex items-center gap-2">
-
-                    <span
+                    <p
                         className="
-                            w-7 shrink-0
-                            border-t-2
-                            border-dashed
-                            border-amber-600
+                            text-[9px] font-medium
+                            uppercase tracking-wide
+                            text-slate-500
                         "
-                    />
+                    >
+                        Departure
+                    </p>
 
-                    Estimated remaining route
+                    <p
+                        className="
+                            text-2xl font-semibold
+                            tracking-tight
+                            text-slate-800
+                        "
+                    >
+                        {route.origin.iataCode}
+                    </p>
+
+                    <p
+                        className="
+                            truncate text-xs
+                            text-slate-600
+                        "
+                    >
+                        {route.origin.municipality}
+                    </p>
 
                 </div>
 
-            )}
+
+                {/* ROUTE SYMBOL */}
+
+                <div
+                    className="
+                        flex flex-col
+                        items-center gap-0.5
+                    "
+                >
+
+                    <div
+                        className="
+                            flex w-full
+                            items-center gap-1
+                        "
+                    >
+
+                        <span
+                            className="
+                                flex-1 border-t
+                                border-dashed
+                                border-slate-400
+                            "
+                        />
+
+                        <Icon
+                            name="plane"
+                            className="
+                                h-5 w-5 rotate-90
+                                text-[#164e9b]
+                            "
+                        />
+
+                        <span
+                            className="
+                                flex-1 border-t
+                                border-dashed
+                                border-slate-400
+                            "
+                        />
+
+                    </div>
+
+                    {distance !== null && (
+
+                        <span
+                            title="
+                                Direct distance from the last
+                                observed aircraft position to
+                                the reported destination
+                            "
+                            className="
+                                text-[10px]
+                                font-medium
+                                tabular-nums
+                                text-slate-600
+                            "
+                        >
+                            {Math.round(distance).toLocaleString("en-US")} km
+                        </span>
+
+                    )}
+
+                </div>
+
+
+                {/* ARRIVAL */}
+
+                <div
+                    className="min-w-0 text-right"
+                    title={route.destination.name}
+                >
+
+                    <p
+                        className="
+                            text-[9px] font-medium
+                            uppercase tracking-wide
+                            text-slate-500
+                        "
+                    >
+                        Arrival
+                    </p>
+
+                    <p
+                        className="
+                            text-2xl font-semibold
+                            tracking-tight
+                            text-slate-800
+                        "
+                    >
+                        {route.destination.iataCode}
+                    </p>
+
+                    <p
+                        className="
+                            truncate text-xs
+                            text-slate-600
+                        "
+                    >
+                        {route.destination.municipality}
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            {/* ROUTE SOURCE DISCLAIMER */}
 
             <p
                 className="
-                    pt-1 leading-relaxed
-                    text-neutral-500
+                    mt-2 border-t
+                    border-slate-200 pt-2
+                    text-center text-[9px]
+                    text-slate-500
                 "
             >
-                Trajectory recording begins when
-                the aircraft is selected.
+                Reported route · ADSBDB · Unverified
             </p>
 
-        </div>
-    );
-}
+            {distance !== null && (
 
+                <p
+                    className="
+                        mt-0.5 text-center
+                        text-[9px] text-slate-500
+                    "
+                >
+                    Direct distance from last observation
+                </p>
 
-// =============================================
-// MAIN INFORMATION PANEL
-// =============================================
-
-// Route assessment uses observed positions, not extrapolated coordinates.
-const ROUTE_EARTH_RADIUS_KM = 6371;
-const MAX_ASSESSMENT_AGE_SECONDS = 180;
-const MIN_ASSESSMENT_SPEED_MPS = 30;
-const NEAR_DESTINATION_KM = 100;
-const TRACK_MISMATCH_DEGREES = 90;
-
-function getRouteGeometry(flight: Flight, route: FlightRouteDetails) {
-    const { latitude, longitude } = flight;
-    const destination = route.destination;
-    if (![latitude, longitude, destination.latitude, destination.longitude].every(Number.isFinite) ||
-        Math.abs(latitude) > 90 || Math.abs(destination.latitude) > 90 ||
-        Math.abs(longitude) > 180 || Math.abs(destination.longitude) > 180) {
-        return null;
-    }
-
-    const radians = Math.PI / 180;
-    const lat1 = latitude * radians;
-    const lat2 = destination.latitude * radians;
-    const deltaLat = lat2 - lat1;
-    const deltaLon = (destination.longitude - longitude) * radians;
-    const a = Math.sin(deltaLat / 2) ** 2 +
-        Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
-    const distanceKm = 2 * ROUTE_EARTH_RADIUS_KM *
-        Math.asin(Math.sqrt(Math.max(0, Math.min(1, a))));
-
-    const y = Math.sin(deltaLon) * Math.cos(lat2);
-    const x = Math.cos(lat1) * Math.sin(lat2) -
-        Math.sin(lat1) * Math.cos(lat2) * Math.cos(deltaLon);
-    const bearing = Math.hypot(x, y) < 1e-10
-        ? null
-        : (Math.atan2(y, x) / radians + 360) % 360;
-    const track = flight.trueTrackDegrees;
-    const normalizedTrack = track !== null && Number.isFinite(track)
-        ? ((track % 360) + 360) % 360
-        : null;
-    const difference = bearing !== null && normalizedTrack !== null
-        ? Math.abs((normalizedTrack - bearing + 540) % 360 - 180)
-        : null;
-
-    return { distanceKm, bearing, track: normalizedTrack, difference };
-}
-
-function RouteConsistency({ flight, route, observationAge }: {
-    flight: Flight;
-    route: FlightRouteDetails;
-    observationAge: number | null;
-}) {
-    const geometry = getRouteGeometry(flight, route);
-    const stale = observationAge === null || !Number.isFinite(observationAge) ||
-        observationAge < 0 || observationAge >= MAX_ASSESSMENT_AGE_SECONDS;
-    let heading = "Insufficient telemetry";
-    let explanation = "A recent position and usable ground track are required.";
-    let warning = false;
-    let assessable = false;
-
-    if (stale) {
-        explanation = "Position data is stale or unavailable. Route consistency cannot be assessed.";
-    } else if (flight.onGround) {
-        heading = "Aircraft on ground";
-        explanation = "Ground movement is not used to assess the reported flight route.";
-    } else if (!geometry || geometry.difference === null || flight.velocityMps === null ||
-        !Number.isFinite(flight.velocityMps) || flight.velocityMps < MIN_ASSESSMENT_SPEED_MPS) {
-        explanation = "Position, track or ground speed is insufficient for a directional comparison.";
-    } else if (geometry.distanceKm <= NEAR_DESTINATION_KM) {
-        heading = "Near reported destination";
-        explanation = "Approach paths and holding patterns may differ from a direct bearing.";
-    } else {
-        assessable = true;
-        warning = geometry.difference >= TRACK_MISMATCH_DEGREES;
-        heading = warning ? "Route consistency uncertain" : "Track broadly consistent";
-        explanation = warning
-            ? "Reported ground track points away from the listed destination. The route may be outdated, or the aircraft may be maneuvering."
-            : "Reported ground track broadly agrees with the destination direction. This does not verify the flight route.";
-    }
-
-    const formatAngle = (angle: number | null) => angle === null
-        ? "—" : `${Math.round(angle) % 360}°`;
-
-    return (
-        <div className={`mt-4 rounded-md border px-3 py-3 text-xs ${warning ? "border-amber-300 bg-amber-50 text-amber-900" : "border-neutral-200 bg-neutral-100 text-neutral-700"}`}>
-            <div className="flex items-center gap-2 font-semibold">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                    {warning ? <><path d="M12 3 2 21h20L12 3Z" strokeLinejoin="round"/><path d="M12 9v5m0 3v.5" strokeLinecap="round"/></> : <><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v.5" strokeLinecap="round"/></>}
-                </svg>
-                {heading}
-            </div>
-            <p className="mt-2 text-[11px] leading-relaxed">{explanation}</p>
-            {geometry && (
-                <dl className="mt-3 space-y-1.5 border-t border-current/10 pt-2 text-[11px] tabular-nums">
-                    <div className="flex justify-between gap-2"><dt>{stale ? "Last observed distance" : "Direct distance"}</dt><dd>{Math.round(geometry.distanceKm).toLocaleString("en-US")} km</dd></div>
-                    <div className="flex justify-between gap-2"><dt>Reported ground track</dt><dd>{formatAngle(geometry.track)}</dd></div>
-                    <div className="flex justify-between gap-2"><dt>Direct destination bearing</dt><dd>{formatAngle(geometry.bearing)}</dd></div>
-                    {assessable && <div className="flex justify-between gap-2"><dt>Track difference</dt><dd>{Math.round(geometry.difference!)}°</dd></div>}
-                </dl>
             )}
-            <p className="mt-2 text-[10px] leading-relaxed">Route supplied by ADSBDB; current journey not verified. Distance is from the last received position, not a flight-plan distance.</p>
+
         </div>
+
     );
+
 }
 
+
+// ==========================================
+// MAIN AIRCRAFT INFORMATION PANEL
+// ==========================================
 
 export default function FlightInformationPanel({
+
     flight,
+
     details,
+
     detailsLoading,
+
     detailsError,
+
     onClose,
+
     isFollowing,
+
     onToggleFollowing,
+
 }: FlightInformationPanelProps) {
 
 
-    // =========================================
-    // CURRENT TIME
-    // =========================================
+    // ======================================
+    // ACTIVE TAB
+    // ======================================
+
+    const [activeTab, setActiveTab] =
+        useState<PanelTab>("overview");
+
+
+    // ======================================
+    // OBSERVATION CLOCK
+    // ======================================
 
     const [now, setNow] = useState(
         () => Date.now() / 1000
@@ -552,243 +954,892 @@ export default function FlightInformationPanel({
     }, []);
 
 
-    // =========================================
+    // ======================================
     // AIRCRAFT ENRICHMENT
-    // =========================================
+    // ======================================
 
-    const aircraft = details?.aircraft ?? null;
+    const aircraft =
+        details?.aircraft ?? null;
 
-    const photo = details?.photo ?? null;
+    const photo =
+        details?.photo ?? null;
 
-    const route = details?.route ?? null;
+    const route =
+        details?.route ?? null;
 
 
-    // =========================================
+    const callsign =
+        flight.callsign?.trim() ||
+        flight.icao24.toUpperCase();
+
+
+    const operator =
+        route?.airline ||
+        aircraft?.registeredOwner ||
+        "Operator unavailable";
+
+
+    const aircraftModel = aircraft
+
+        ? [
+            aircraft.manufacturer,
+            aircraft.type,
+        ].filter(Boolean).join(" ")
+
+        : "Aircraft type unavailable";
+
+
+    // ======================================
     // TELEMETRY FRESHNESS
-    // =========================================
+    // ======================================
 
     const observationAge =
         flight.timePosition === null
+
             ? null
+
             : now - flight.timePosition;
 
 
     const freshness =
+
         observationAge === null
+
             ? "Unknown"
+
             : observationAge < 0
+
                 ? "Clock mismatch"
+
                 : observationAge < 60
+
                     ? "Fresh"
+
                     : observationAge < 180
+
                         ? "Estimated"
+
                         : "Stale";
 
 
     const freshnessColor =
+
         freshness === "Fresh"
+
             ? "text-green-700"
+
             : freshness === "Estimated"
+
                 ? "text-amber-700"
-                : "text-neutral-600";
+
+                : "text-slate-500";
 
 
-    // =========================================
-    // RENDER INFORMATION PANEL
-    // =========================================
+    const freshnessDot =
+
+        freshness === "Fresh"
+
+            ? "bg-green-600"
+
+            : freshness === "Estimated"
+
+                ? "bg-amber-500"
+
+                : "bg-slate-400";
+
+
+    const ageLabel =
+
+        observationAge === null
+
+            ? "Age unavailable"
+
+            : observationAge < 0
+
+                ? "Clock mismatch"
+
+                : `${Math.floor(observationAge)}s ago`;
+
+
+    const telemetryProvider =
+
+        flight.provider === "adsblol"
+
+            ? "ADSB.lol"
+
+            : flight.provider === "opensky"
+
+                ? "OpenSky"
+
+                : "Unknown";
+
+
+    const tabs: {
+        id: PanelTab;
+        label: string;
+    }[] = [
+
+        {
+            id: "overview",
+            label: "Overview",
+        },
+
+        {
+            id: "aircraft",
+            label: "Aircraft",
+        },
+
+        {
+            id: "technical",
+            label: "Technical",
+        },
+
+    ];
+
+
+    // ======================================
+    // RENDER
+    // ======================================
 
     return (
 
         <aside
+
             aria-label="Selected aircraft information"
+
             className="
-                absolute left-4 top-4 z-50
-                flex w-[350px]
-                max-w-[calc(100%-2rem)]
-                max-h-[calc(100dvh-4rem)]
+                absolute inset-x-3 bottom-8 z-50
+                flex max-h-[min(440px,55%)]
                 flex-col overflow-hidden
-                rounded-md
-                border border-neutral-300
-                bg-[#fafafa]
-                text-neutral-900
-                shadow-md
+                rounded-lg
+                border border-slate-300
+                bg-white text-slate-800
+                shadow-lg
+
+                sm:inset-x-auto
+                sm:bottom-auto
+                sm:left-4 sm:top-4
+                sm:w-[350px]
+                sm:max-h-[calc(100%-3.5rem)]
+
+                lg:left-6
+                lg:w-[365px]
             "
+
         >
 
-            {/* FIXED HEADER */}
+
+            {/* ================================= */}
+            {/* FIXED AIRCRAFT IDENTITY HEADER */}
+            {/* ================================= */}
 
             <header
                 className="
-                    flex shrink-0 items-center
-                    justify-between
-                    border-b border-neutral-200
-                    px-4 py-3
+                    flex shrink-0
+                    items-center gap-3
+                    px-3 py-3
                 "
             >
 
-                <span
+                <div
                     className="
-                        text-xs font-medium
-                        text-neutral-600
+                        grid h-10 w-10
+                        shrink-0 place-items-center
+                        rounded-md
+                        border border-amber-200
+                        bg-amber-50
+                        text-amber-700
                     "
                 >
-                    Flight information
-                </span>
+
+                    <Icon
+                        name="plane"
+                        className="h-6 w-6"
+                    />
+
+                </div>
+
+
+                <div className="min-w-0 flex-1">
+
+                    <h2
+                        className="
+                            truncate text-lg
+                            font-semibold
+                            leading-tight
+                            tracking-tight
+                        "
+                        title={callsign}
+                    >
+                        {callsign}
+                    </h2>
+
+                    <p
+                        className="
+                            mt-0.5 truncate
+                            text-[11px]
+                            text-slate-500
+                        "
+                    >
+
+                        {aircraft?.registration ||
+                            flight.icao24.toUpperCase()}
+
+                        {aircraft?.icaoType && (
+                            ` · ${aircraft.icaoType}`
+                        )}
+
+                    </p>
+
+                </div>
+
+
+                {/* FOLLOW CONTROL */}
 
                 <button
+
                     type="button"
-                    aria-label="Close aircraft information"
-                    onClick={onClose}
-                    className="
-                        rounded-sm p-1
-                        text-neutral-500
+
+                    aria-pressed={isFollowing}
+
+                    aria-label={
+                        isFollowing
+                            ? "Stop following aircraft"
+                            : "Follow aircraft"
+                    }
+
+                    title={
+                        isFollowing
+                            ? "Following aircraft — click or drag globe to stop"
+                            : "Follow aircraft"
+                    }
+
+                    onClick={onToggleFollowing}
+
+                    className={`
+                        grid h-9 w-9 shrink-0
+                        place-items-center
+                        rounded-md border
                         transition-colors
-                        hover:bg-neutral-200
-                        hover:text-neutral-900
-                    "
+                        focus-visible:outline-2
+                        focus-visible:outline-blue-600
+                        ${
+                            isFollowing
+
+                                ? "border-blue-200 bg-blue-100 text-blue-800"
+
+                                : "border-slate-200 bg-slate-50 text-slate-500 hover:bg-blue-50 hover:text-blue-800"
+                        }
+                    `}
+
                 >
 
-                    <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.8"
-                        aria-hidden="true"
-                    >
-                        <path d="m6 6 12 12M18 6 6 18" />
-                    </svg>
+                    <Icon name="follow" />
+
+                </button>
+
+
+                {/* CLOSE PANEL */}
+
+                <button
+
+                    type="button"
+
+                    aria-label="Close aircraft information"
+
+                    title="Close panel"
+
+                    onClick={onClose}
+
+                    className="
+                        grid h-8 w-8
+                        shrink-0 place-items-center
+                        rounded-md
+                        text-slate-500
+                        transition-colors
+                        hover:bg-slate-100
+                        hover:text-slate-800
+                    "
+
+                >
+
+                    <Icon
+                        name="close"
+                        className="h-4 w-4"
+                    />
 
                 </button>
 
             </header>
 
 
-            {/* FOLLOW CONTROL — remains visible while scrolling */}
-            <div className="shrink-0 border-b border-neutral-200 px-4 py-3">
-                <button
-                    type="button"
-                    aria-pressed={isFollowing}
-                    onClick={onToggleFollowing}
-                    className={`flex w-full items-center gap-3 rounded-md border px-3 py-2.5 text-left transition-colors ${
-                        isFollowing
-                            ? "border-neutral-800 bg-neutral-800 text-white hover:bg-neutral-700"
-                            : "border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-100"
-                    }`}
-                >
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none"
-                        stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-                        <circle cx="12" cy="12" r="7" />
-                        <circle cx="12" cy="12" r="2" />
-                        <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
-                    </svg>
-                    <span className="min-w-0 flex-1">
-                        <span className="block text-xs font-semibold">
-                            {isFollowing ? "Following aircraft" : "Follow aircraft"}
-                        </span>
-                        <span className={`mt-0.5 block text-[10px] ${isFollowing ? "text-neutral-300" : "text-neutral-500"}`}>
-                            {isFollowing ? "Drag globe to stop following" : "Keep selected aircraft centred"}
-                        </span>
-                    </span>
-                    <span aria-hidden="true" className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 ${isFollowing ? "justify-end bg-amber-600" : "justify-start bg-neutral-300"}`}>
-                        <span className="h-4 w-4 rounded-full bg-white" />
-                    </span>
-                </button>
-            </div>
+            {/* ================================= */}
+            {/* TAB NAVIGATION */}
+            {/* ================================= */}
 
-            {/* SCROLLABLE CONTENT */}
+            <nav
 
-            <div className="min-h-0 overflow-y-auto">
+                aria-label="Aircraft information sections"
 
+                className="
+                    grid shrink-0 grid-cols-3
+                    border-y border-slate-200
+                    bg-slate-50 px-2
+                "
 
-                {/* ================================= */}
-                {/* FLIGHT IDENTITY */}
-                {/* ================================= */}
+            >
 
-                <section className="px-4 py-4">
+                {tabs.map(tab => (
 
-                    <h2
-                        className="
-                            text-2xl font-semibold
-                            tracking-tight
-                        "
+                    <button
+
+                        key={tab.id}
+
+                        type="button"
+
+                        aria-pressed={
+                            activeTab === tab.id
+                        }
+
+                        onClick={() =>
+                            setActiveTab(tab.id)
+                        }
+
+                        className={`
+                            border-b-2
+                            px-2 py-2.5
+                            text-xs font-medium
+                            transition-colors
+                            ${
+                                activeTab === tab.id
+
+                                    ? "border-[#164e9b] bg-white text-blue-800"
+
+                                    : "border-transparent text-slate-500 hover:text-slate-800"
+                            }
+                        `}
+
                     >
-                        {flight.callsign?.trim() ||
-                            flight.icao24.toUpperCase()}
-                    </h2>
+                        {tab.label}
+                    </button>
 
-                    <p className="mt-1 text-sm text-neutral-600">
+                ))}
 
-                        {route?.airline ||
-                            aircraft?.registeredOwner ||
-                            "Operator unavailable"}
+            </nav>
 
-                    </p>
 
-                    <p
-                        className="
-                            mt-2 font-mono
-                            text-[11px] text-neutral-500
-                        "
-                    >
+            {/* ================================= */}
+            {/* TAB CONTENT */}
+            {/* ================================= */}
 
-                        {aircraft?.registration && (
-                            <>
-                                {aircraft.registration}
-                                {" · "}
-                            </>
-                        )}
-
-                        {flight.icao24.toUpperCase()}
-
-                    </p>
-
-                </section>
+            <div
+                key={activeTab}
+                className="
+                    min-h-0 overflow-y-auto
+                    overscroll-contain
+                    [scrollbar-width:thin]
+                    [scrollbar-color:#cbd5e1_transparent]
+                "
+            >
 
 
                 {/* ================================= */}
-                {/* AIRCRAFT PHOTOGRAPH */}
+                {/* OVERVIEW TAB */}
                 {/* ================================= */}
 
-                <AircraftPhotograph
-                    key={`${flight.icao24}:${photo?.url ?? "no-photo"}`}
-                    photo={photo}
-                    loading={detailsLoading}
-                />
-
-
-                {/* ================================= */}
-                {/* AIRCRAFT MODEL */}
-                {/* ================================= */}
-
-                {aircraft && (
+                {activeTab === "overview" && (
 
                     <section
                         className="
-                            border-b border-neutral-200
-                            px-4 py-3
+                            space-y-3 p-3
                         "
                     >
 
-                        <p className="text-sm font-semibold">
 
-                            {aircraft.manufacturer}
+                        {/* AIRCRAFT SUMMARY */}
 
-                            {" "}
+                        <div
+                            className="
+                                flex items-start gap-3
+                            "
+                        >
 
-                            {aircraft.type}
+                            <AircraftPhotograph
 
-                        </p>
+                                key={`${flight.icao24}:${photo?.url ?? "none"}`}
 
-                        <p className="mt-1 text-xs text-neutral-500">
+                                photo={photo}
 
-                            {aircraft.icaoType}
+                                loading={detailsLoading}
 
-                            {" · "}
+                            />
 
-                            {aircraft.registration}
 
+                            <div
+                                className="
+                                    min-w-0 flex-1
+                                    space-y-1.5
+                                "
+                            >
+
+                                <p
+                                    className="
+                                        text-sm font-semibold
+                                        leading-snug
+                                        text-slate-800
+                                    "
+                                >
+                                    {operator}
+                                </p>
+
+                                <p
+                                    className="
+                                        line-clamp-2
+                                        text-[11px]
+                                        leading-snug
+                                        text-slate-500
+                                    "
+                                    title={aircraftModel}
+                                >
+                                    {aircraftModel}
+                                </p>
+
+
+                                {/* FLIGHT STATUS */}
+
+                                <div
+                                    className="
+                                        flex flex-wrap
+                                        items-center gap-x-2
+                                        gap-y-1 text-[10px]
+                                    "
+                                >
+
+                                    <span
+                                        className="
+                                            inline-flex
+                                            items-center gap-1
+                                            font-medium
+                                            text-blue-800
+                                        "
+                                    >
+
+                                        <Icon
+                                            name="plane"
+                                            className="h-3 w-3"
+                                        />
+
+                                        {flight.onGround
+                                            ? "On ground"
+                                            : "Airborne"}
+
+                                    </span>
+
+                                    <span
+                                        className="text-slate-300"
+                                        aria-hidden="true"
+                                    >
+                                        ·
+                                    </span>
+
+                                    <span
+                                        className={`
+                                            inline-flex
+                                            items-center gap-1
+                                            ${freshnessColor}
+                                        `}
+                                    >
+
+                                        <span
+                                            className={`
+                                                h-1.5 w-1.5
+                                                rounded-full
+                                                ${freshnessDot}
+                                            `}
+                                        />
+
+                                        {freshness}
+
+                                    </span>
+
+                                </div>
+
+
+                                {isFollowing && (
+
+                                    <p
+                                        className="
+                                            flex items-center
+                                            gap-1
+                                            text-[10px]
+                                            font-medium
+                                            text-blue-700
+                                        "
+                                    >
+
+                                        <Icon
+                                            name="follow"
+                                            className="h-3 w-3"
+                                        />
+
+                                        Following aircraft
+
+                                    </p>
+
+                                )}
+
+                            </div>
+
+                        </div>
+
+
+                        {/* FLIGHT ROUTE */}
+
+                        <RouteCard
+
+                            flight={flight}
+
+                            route={route}
+
+                            loading={detailsLoading}
+
+                        />
+
+
+                        {/* PRIMARY TELEMETRY */}
+
+                        <div
+                            className="
+                                grid grid-cols-2 gap-2
+                            "
+                        >
+
+                            <TelemetryTile
+
+                                icon="altitude"
+
+                                label="Baro. altitude"
+
+                                value={formatNumber(
+                                    flight.baroAltitudeMeters,
+                                    1 / 0.3048
+                                )}
+
+                                unit="ft"
+
+                            />
+
+                            <TelemetryTile
+
+                                icon="speed"
+
+                                label="Ground speed"
+
+                                value={formatNumber(
+                                    flight.velocityMps,
+                                    3600 / 1852
+                                )}
+
+                                unit="kt"
+
+                            />
+
+                            <TelemetryTile
+
+                                icon="compass"
+
+                                label="True track"
+
+                                value={formatNumber(
+                                    flight.trueTrackDegrees,
+                                    1,
+                                    1
+                                )}
+
+                                unit="°"
+
+                            />
+
+                            <TelemetryTile
+
+                                icon="vertical"
+
+                                label="Vertical rate"
+
+                                value={formatNumber(
+                                    flight.verticalRateMps,
+                                    60 / 0.3048
+                                )}
+
+                                unit="ft/min"
+
+                            />
+
+                        </div>
+
+
+                        {/* OPTIONAL METADATA ERROR */}
+
+                        {detailsError && (
+
+                            <p
+                                className="
+                                    flex items-start gap-1.5
+                                    text-[10px]
+                                    leading-relaxed
+                                    text-slate-500
+                                "
+                            >
+
+                                <Icon
+                                    name="info"
+                                    className="h-3.5 w-3.5 shrink-0"
+                                />
+
+                                <span>
+                                    Additional aircraft information
+                                    unavailable. Telemetry is shown
+                                    independently.
+                                </span>
+
+                            </p>
+
+                        )}
+
+                    </section>
+
+                )}
+
+
+                {/* ================================= */}
+                {/* AIRCRAFT TAB */}
+                {/* ================================= */}
+
+                {activeTab === "aircraft" && (
+
+                    <section className="space-y-3 p-3">
+
+                        <div
+                            className="
+                                flex items-center gap-2
+                                rounded-md
+                                border border-slate-200
+                                bg-slate-50 p-2.5
+                            "
+                        >
+
+                            <div
+                                className="
+                                    grid h-9 w-9
+                                    shrink-0 place-items-center
+                                    rounded-md bg-blue-100
+                                    text-[#164e9b]
+                                "
+                            >
+
+                                <Icon name="plane" />
+
+                            </div>
+
+                            <div className="min-w-0">
+
+                                <p
+                                    className="
+                                        text-xs font-semibold
+                                        leading-snug
+                                    "
+                                >
+                                    {aircraftModel}
+                                </p>
+
+                                <p
+                                    className="
+                                        mt-0.5 text-[10px]
+                                        text-slate-500
+                                    "
+                                >
+                                    {aircraft?.icaoType ||
+                                        "ICAO type unavailable"}
+                                </p>
+
+                            </div>
+
+                        </div>
+
+
+                        {detailsLoading && (
+
+                            <p
+                                className="
+                                    text-xs text-slate-500
+                                "
+                            >
+                                Loading aircraft information...
+                            </p>
+
+                        )}
+
+
+                        <dl>
+
+                            <DetailRow
+                                label="Registration"
+                                value={aircraft?.registration ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="ICAO24"
+                                value={flight.icao24.toUpperCase()}
+                            />
+
+                            <DetailRow
+                                label="Manufacturer"
+                                value={aircraft?.manufacturer ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="Aircraft type"
+                                value={aircraft?.type ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="ICAO type"
+                                value={aircraft?.icaoType ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="Registered owner"
+                                value={aircraft?.registeredOwner ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="Owner country"
+                                value={aircraft?.registeredOwnerCountry ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="ICAO origin country"
+                                value={flight.originCountry ?? "—"}
+                            />
+
+                        </dl>
+
+
+                        {/* AIRPORT DETAILS */}
+
+                        {route && (
+
+                            <div
+                                className="
+                                    space-y-2
+                                    rounded-md
+                                    border border-slate-200
+                                    bg-slate-50 p-2.5
+                                "
+                            >
+
+                                <div
+                                    className="
+                                        flex items-start gap-2
+                                    "
+                                >
+
+                                    <Icon
+                                        name="location"
+                                        className="
+                                            mt-0.5 h-4 w-4
+                                            shrink-0 text-slate-500
+                                        "
+                                    />
+
+                                    <div>
+
+                                        <p
+                                            className="
+                                                text-[10px]
+                                                text-slate-500
+                                            "
+                                        >
+                                            Reported departure
+                                        </p>
+
+                                        <p
+                                            className="
+                                                text-xs font-medium
+                                            "
+                                        >
+                                            {route.origin.iataCode}
+                                            {" · "}
+                                            {route.origin.name}
+                                        </p>
+
+                                    </div>
+
+                                </div>
+
+                                <div
+                                    className="
+                                        flex items-start gap-2
+                                    "
+                                >
+
+                                    <Icon
+                                        name="location"
+                                        className="
+                                            mt-0.5 h-4 w-4
+                                            shrink-0 text-slate-500
+                                        "
+                                    />
+
+                                    <div>
+
+                                        <p
+                                            className="
+                                                text-[10px]
+                                                text-slate-500
+                                            "
+                                        >
+                                            Reported arrival
+                                        </p>
+
+                                        <p
+                                            className="
+                                                text-xs font-medium
+                                            "
+                                        >
+                                            {route.destination.iataCode}
+                                            {" · "}
+                                            {route.destination.name}
+                                        </p>
+
+                                    </div>
+
+                                </div>
+
+                            </div>
+
+                        )}
+
+                        <p
+                            className="
+                                text-[10px] text-slate-500
+                            "
+                        >
+                            Aircraft and route information:{" "}
+
+                            <a
+                                href="https://www.adsbdb.com/"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="
+                                    text-blue-800
+                                    hover:underline
+                                "
+                            >
+                                ADSBDB
+                            </a>
+
+                            .
                         </p>
 
                     </section>
@@ -796,425 +1847,289 @@ export default function FlightInformationPanel({
                 )}
 
 
-                {/* ENRICHMENT ERROR */}
+                {/* ================================= */}
+                {/* TECHNICAL TAB */}
+                {/* ================================= */}
 
-                {detailsError && (
+                {activeTab === "technical" && (
 
-                    <p
+                    <section
                         className="
-                            border-b border-neutral-200
-                            px-4 py-3 text-xs
-                            text-neutral-600
+                            space-y-3 p-3
                         "
                     >
-                        {detailsError}.
-                        {" "}
-                        Live telemetry is still available.
-                    </p>
 
-                )}
+                        {/* OBSERVED POSITION */}
 
-
-                {/* ================================= */}
-                {/* FLIGHT ROUTE */}
-                {/* ================================= */}
-
-                <section
-                    className="
-                        border-b border-neutral-200
-                        px-4 py-4
-                    "
-                >
-
-                    {detailsLoading ? (
-
-                        <p className="text-xs text-neutral-500">
-                            Loading flight route...
-                        </p>
-
-                    ) : route ? (
-
-                        <>
+                        <div
+                            className="
+                                rounded-md
+                                border border-slate-200
+                                bg-slate-50 p-2.5
+                            "
+                        >
 
                             <div
                                 className="
-                                    grid
-                                    grid-cols-[1fr_48px_1fr]
-                                    items-center gap-2
+                                    mb-2 flex items-center gap-1.5
+                                    text-[10px]
+                                    font-medium text-slate-500
                                 "
                             >
 
-                                {/* DEPARTURE */}
+                                <Icon
+                                    name="location"
+                                    className="h-3.5 w-3.5"
+                                />
+
+                                Last observed position
+
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
 
                                 <div>
 
                                     <p
                                         className="
                                             text-[10px]
-                                            uppercase
-                                            text-neutral-500
+                                            text-slate-500
                                         "
                                     >
-                                        Reported departure
+                                        Latitude
                                     </p>
 
-                                    <p className="mt-1 text-3xl font-semibold">
-                                        {route.origin.iataCode}
-                                    </p>
-
-                                    <p className="mt-1 text-xs text-neutral-600">
-                                        {route.origin.municipality}
-                                    </p>
-
-                                </div>
-
-
-                                {/* ROUTE ICON */}
-
-                                <div
-                                    className="
-                                        flex flex-col
-                                        items-center
-                                        gap-2 text-neutral-500
-                                    "
-                                >
-
-                                    <AircraftIcon
-                                        className="h-5 w-5 rotate-90"
-                                    />
-
-                                    <span
+                                    <p
                                         className="
-                                            w-full border-t
-                                            border-dashed
-                                            border-neutral-400
+                                            mt-0.5 font-mono
+                                            text-xs font-medium
+                                            text-slate-800
                                         "
-                                    />
+                                    >
+                                        {flight.latitude.toFixed(6)}°
+                                    </p>
 
                                 </div>
 
-
-                                {/* DESTINATION */}
-
-                                <div className="text-right">
+                                <div>
 
                                     <p
                                         className="
                                             text-[10px]
-                                            uppercase
-                                            text-neutral-500
+                                            text-slate-500
                                         "
                                     >
-                                        Reported destination
+                                        Longitude
                                     </p>
 
-                                    <p className="mt-1 text-3xl font-semibold">
-                                        {route.destination.iataCode}
-                                    </p>
-
-                                    <p className="mt-1 text-xs text-neutral-600">
-                                        {route.destination.municipality}
+                                    <p
+                                        className="
+                                            mt-0.5 font-mono
+                                            text-xs font-medium
+                                            text-slate-800
+                                        "
+                                    >
+                                        {flight.longitude.toFixed(6)}°
                                     </p>
 
                                 </div>
 
                             </div>
 
+                        </div>
 
-                            {/* AIRPORT NAMES */}
 
-                            <div
-                                className="
-                                    mt-4 grid grid-cols-2
-                                    gap-4 text-[11px]
-                                    leading-relaxed text-neutral-500
-                                "
-                            >
+                        {/* TECHNICAL MEASUREMENTS */}
 
-                                <p>
-                                    {route.origin.name}
-                                </p>
+                        <dl>
 
-                                <p className="text-right">
-                                    {route.destination.name}
-                                </p>
+                            <DetailRow
+                                label="Geometric altitude"
+                                value={formatMeasurement(
+                                    flight.geoAltitudeMeters,
+                                    1 / 0.3048,
+                                    "ft"
+                                )}
+                            />
+
+                            <DetailRow
+                                label="Baro. altitude"
+                                value={formatMeasurement(
+                                    flight.baroAltitudeMeters,
+                                    1 / 0.3048,
+                                    "ft"
+                                )}
+                            />
+
+                            <DetailRow
+                                label="Squawk"
+                                value={flight.squawk ?? "—"}
+                            />
+
+                            <DetailRow
+                                label="Ground speed"
+                                value={formatMeasurement(
+                                    flight.velocityMps,
+                                    3600 / 1852,
+                                    "kt"
+                                )}
+                            />
+
+                            <DetailRow
+                                label="True track"
+                                value={formatMeasurement(
+                                    flight.trueTrackDegrees,
+                                    1,
+                                    "°",
+                                    1
+                                )}
+                            />
+
+                            <DetailRow
+                                label="Vertical rate"
+                                value={formatMeasurement(
+                                    flight.verticalRateMps,
+                                    60 / 0.3048,
+                                    "ft/min"
+                                )}
+                            />
+
+                            <DetailRow
+                                label="Telemetry source"
+                                value={telemetryProvider}
+                            />
+
+                            <DetailRow
+                                label="Position age"
+                                value={ageLabel}
+                            />
+
+                        </dl>
+
+
+                        {/* TRAJECTORY LEGEND */}
+
+                        <div
+                            className="
+                                space-y-2
+                                rounded-md
+                                border border-slate-200
+                                bg-slate-50 p-2.5
+                                text-[10px]
+                                text-slate-600
+                            "
+                        >
+
+                            <div className="flex items-center gap-2">
+
+                                <span
+                                    className="
+                                        w-7 shrink-0
+                                        border-t-2
+                                        border-amber-600
+                                    "
+                                />
+
+                                Recorded trajectory
 
                             </div>
 
-                        </>
+                            {route && (
 
-                    ) : (
+                                <div className="flex items-center gap-2">
 
-                        <div>
+                                    <span
+                                        className="
+                                            w-7 shrink-0
+                                            border-t-2
+                                            border-dashed
+                                            border-amber-600
+                                        "
+                                    />
 
-                            <p className="text-xs font-medium">
-                                Flight route unavailable
-                            </p>
+                                    Estimated remaining route
+
+                                </div>
+
+                            )}
 
                             <p
                                 className="
-                                    mt-1 text-[11px]
-                                    leading-relaxed
-                                    text-neutral-500
+                                    border-t border-slate-200
+                                    pt-2 leading-relaxed
+                                    text-slate-500
                                 "
                             >
-                                No route information is currently
-                                available for this callsign.
+                                Recording begins on aircraft selection.
+                                Positions may be extrapolated between
+                                observations. Estimated routes are not
+                                verified flight plans.
                             </p>
 
                         </div>
 
-                    )}
+                    </section>
 
-
-                    {route && !detailsLoading && (
-                        <RouteConsistency
-                            flight={flight}
-                            route={route}
-                            observationAge={observationAge}
-                        />
-                    )}
-
-                    {/* TRAJECTORY LEGEND */}
-
-                    <TrajectoryLegend
-                        hasRoute={route !== null}
-                    />
-
-                </section>
-
-
-                {/* ================================= */}
-                {/* AIRCRAFT STATUS */}
-                {/* ================================= */}
-
-                <div
-                    className="
-                        flex items-center
-                        justify-between
-                        border-b border-neutral-200
-                        px-4 py-3 text-xs
-                    "
-                >
-
-                    <span className="font-medium">
-
-                        {flight.onGround
-                            ? "On ground"
-                            : "Airborne"}
-
-                    </span>
-
-                    <span
-                        className={`font-medium ${freshnessColor}`}
-                    >
-                        {freshness}
-                    </span>
-
-                </div>
-
-
-                {/* ================================= */}
-                {/* LIVE MEASUREMENTS */}
-                {/* ================================= */}
-
-                <section
-                    className="
-                        grid grid-cols-2
-                        gap-x-4 gap-y-5
-                        border-b border-neutral-200
-                        px-4 py-5
-                    "
-                >
-
-                    <Measurement
-                        label="Barometric altitude"
-                        value={formatMeasurement(
-                            flight.baroAltitudeMeters,
-                            1 / 0.3048,
-                            "ft"
-                        )}
-                    />
-
-                    <Measurement
-                        label="Ground speed"
-                        value={formatMeasurement(
-                            flight.velocityMps,
-                            3600 / 1852,
-                            "kt"
-                        )}
-                    />
-
-                    <Measurement
-                        label="True track"
-                        value={formatMeasurement(
-                            flight.trueTrackDegrees,
-                            1,
-                            "°",
-                            1
-                        )}
-                    />
-
-                    <Measurement
-                        label="Vertical rate"
-                        value={formatMeasurement(
-                            flight.verticalRateMps,
-                            60 / 0.3048,
-                            "ft/min"
-                        )}
-                    />
-
-                </section>
-
-
-                {/* ================================= */}
-                {/* ADDITIONAL AIRCRAFT DETAILS */}
-                {/* ================================= */}
-
-                <section className="px-4 py-3">
-
-                    <h3
-                        className="
-                            mb-2 text-xs
-                            font-semibold
-                            text-neutral-700
-                        "
-                    >
-                        Aircraft data
-                    </h3>
-
-                    <DetailRow
-                        label="Registration"
-                        value={
-                            aircraft?.registration ?? "—"
-                        }
-                    />
-
-                    <DetailRow
-                        label="Aircraft type"
-                        value={
-                            aircraft?.icaoType ?? "—"
-                        }
-                    />
-
-                    <DetailRow
-                        label="Registered operator"
-                        value={
-                            aircraft?.registeredOwner ?? "—"
-                        }
-                    />
-
-                    <DetailRow
-                        label="Aircraft origin country"
-                        value={
-                            flight.originCountry ?? "—"
-                        }
-                    />
-
-                    <DetailRow
-                        label="Geometric altitude"
-                        value={formatMeasurement(
-                            flight.geoAltitudeMeters,
-                            1 / 0.3048,
-                            "ft"
-                        )}
-                    />
-
-                    <DetailRow
-                        label="Latitude"
-                        value={
-                            `${flight.latitude.toFixed(6)}°`
-                        }
-                    />
-
-                    <DetailRow
-                        label="Longitude"
-                        value={
-                            `${flight.longitude.toFixed(6)}°`
-                        }
-                    />
-
-                    <DetailRow
-                        label="Squawk"
-                        value={flight.squawk ?? "—"}
-                    />
-
-                    <DetailRow
-                        label="Telemetry source"
-                        value={
-                            flight.provider === "adsblol"
-                                ? "ADSB.lol"
-                                : flight.provider === "opensky"
-                                    ? "OpenSky"
-                                    : "Unknown"
-                        }
-                    />
-
-                    <DetailRow
-                        label="Position age"
-                        value={
-                            observationAge === null
-                                ? "Unavailable"
-                                : observationAge < 0
-                                    ? "Clock mismatch"
-                                    : `${Math.floor(observationAge)} s`
-                        }
-                    />
-
-                </section>
-
-
-                {/* ================================= */}
-                {/* DATA SOURCES */}
-                {/* ================================= */}
-
-                <footer
-                    className="
-                        border-t border-neutral-200
-                        bg-neutral-100 px-4 py-3
-                        text-[10px]
-                        leading-relaxed
-                        text-neutral-500
-                    "
-                >
-
-                    <p>
-
-                        Live telemetry from OpenSky or ADSB.lol.
-
-                        {" "}
-
-                        Aircraft metadata and airport
-                        information from{" "}
-
-                        <a
-                            href="https://www.adsbdb.com/"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline"
-                        >
-                            ADSBDB
-                        </a>.
-
-                    </p>
-
-                    <p className="mt-2">
-
-                        Recorded trajectories connect received
-                        observations. Remaining routes are
-                        estimates, not verified flight plans.
-
-                        {" "}
-
-                        Aircraft positions may be extrapolated
-                        between observations.
-
-                    </p>
-
-                </footer>
+                )}
 
             </div>
 
+
+            {/* ================================= */}
+            {/* FIXED COMPACT FOOTER */}
+            {/* ================================= */}
+
+            <footer
+                className="
+                    flex shrink-0
+                    items-center justify-between
+                    gap-2
+                    border-t border-slate-200
+                    bg-slate-50
+                    px-3 py-2
+                    text-[10px]
+                    text-slate-500
+                "
+            >
+
+                <span
+                    className="
+                        flex min-w-0
+                        items-center gap-1.5
+                    "
+                    title="Age of last received aircraft position"
+                >
+
+                    <Icon
+                        name="clock"
+                        className="h-3.5 w-3.5 shrink-0"
+                    />
+
+                    <span className="tabular-nums">
+                        {ageLabel}
+                    </span>
+
+                </span>
+
+                <span
+                    className="
+                        flex items-center gap-1.5
+                    "
+                >
+
+                    <Icon
+                        name="radio"
+                        className="h-3.5 w-3.5"
+                    />
+
+                    {telemetryProvider}
+
+                </span>
+
+            </footer>
+
         </aside>
+
     );
+
 }

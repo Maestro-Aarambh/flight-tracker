@@ -10,7 +10,6 @@ import {
 
 import { Canvas } from "@react-three/fiber";
 import { Vector3 } from "three";
-import type { AircraftTrackingPosition } from "./AircraftLayer";
 
 import GlobeScene from "./GlobeScene";
 
@@ -19,24 +18,70 @@ import CameraControlBridge, {
 } from "./CameraControlBridge";
 
 import CameraControlPanel from "./CameraControlPanel";
-
 import FlightInformationPanel from "./FlightInformationPanel";
-
 import FlightSearch from "./FlightSearch";
+
+import type { AircraftTrackingPosition } from "./AircraftLayer";
+import type { Flight } from "@/lib/flight";
+import type { AircraftDetails } from "@/lib/aircraft-details";
 
 import { RENDER_CONFIG } from "@/lib/render-config";
 
-import type { Flight } from "@/lib/flight";
 
-import type {
-    AircraftDetails,
-} from "@/lib/aircraft-details";
-
+// ==========================================
+// CONFIGURATION
+// ==========================================
 
 const CAMERA_CONFIG = RENDER_CONFIG.camera;
 
 const SCENE_CONFIG = RENDER_CONFIG.scene;
 
+const STATS_POLL_INTERVAL = 10_000;
+
+const STATS_REQUEST_TIMEOUT = 8_000;
+
+
+// ==========================================
+// INITIAL CAMERA VIEW — CENTRAL EUROPE
+// ==========================================
+
+const INITIAL_CAMERA_LATITUDE = 50;
+
+const INITIAL_CAMERA_LONGITUDE = 10;
+
+const INITIAL_CAMERA_DISTANCE = 13.5;
+
+
+const latitudeRadians =
+    INITIAL_CAMERA_LATITUDE * Math.PI / 180;
+
+const longitudeRadians =
+    INITIAL_CAMERA_LONGITUDE * Math.PI / 180;
+
+
+const INITIAL_CAMERA_POSITION: [
+    number,
+    number,
+    number
+] = [
+
+    INITIAL_CAMERA_DISTANCE *
+        Math.cos(latitudeRadians) *
+        Math.sin(longitudeRadians),
+
+    INITIAL_CAMERA_DISTANCE *
+        Math.sin(latitudeRadians),
+
+    INITIAL_CAMERA_DISTANCE *
+        Math.cos(latitudeRadians) *
+        Math.cos(longitudeRadians),
+
+];
+
+
+// ==========================================
+// TYPES
+// ==========================================
 
 interface EnrichmentState {
 
@@ -45,6 +90,516 @@ interface EnrichmentState {
     details: AircraftDetails | null;
 
     error: string | null;
+
+}
+
+
+interface SnapshotStats {
+
+    snapshotTime: number;
+
+    aircraftCount: number;
+
+    snapshotAgeSeconds: number;
+
+    ttlSeconds: number;
+
+    receivedAt: number;
+
+}
+
+
+// ==========================================
+// RADAR ICON
+// ==========================================
+
+function RadarIcon() {
+
+    return (
+
+        <svg
+
+            viewBox="0 0 24 24"
+
+            className="h-6 w-6"
+
+            fill="none"
+
+            stroke="currentColor"
+
+            strokeWidth="1.5"
+
+            strokeLinecap="round"
+
+            aria-hidden="true"
+
+        >
+
+            <circle cx="12" cy="12" r="9" />
+
+            <circle cx="12" cy="12" r="5" />
+
+            <path d="M12 12 19 5" />
+
+            <path d="
+                M3 12h2
+                m14 0h2
+                M12 3v2
+                m0 14v2
+            " />
+
+            <circle
+
+                cx="12"
+
+                cy="12"
+
+                r="1"
+
+                fill="currentColor"
+
+            />
+
+        </svg>
+
+    );
+
+}
+
+
+// ==========================================
+// TELEMETRY HEADER
+// ==========================================
+
+function TelemetryHeader() {
+
+    const [stats, setStats] =
+        useState<SnapshotStats | null>(null);
+
+    const [connectionState, setConnectionState] =
+        useState<"loading" | "ok" | "error">("loading");
+
+    const [now, setNow] = useState(0);
+
+
+    // ======================================
+    // POLL EXISTING REDIS STATISTICS API
+    // ======================================
+
+    useEffect(() => {
+
+        const controller = new AbortController();
+
+        let timer: ReturnType<typeof setTimeout>;
+
+        const clock = setInterval(
+
+            () => setNow(Date.now()),
+
+            1000
+
+        );
+
+
+        async function poll() {
+
+            try {
+
+                const response = await fetch(
+
+                    "/api/stats",
+
+                    {
+
+                        cache: "no-store",
+
+                        signal: AbortSignal.any([
+
+                            controller.signal,
+
+                            AbortSignal.timeout(
+                                STATS_REQUEST_TIMEOUT
+                            ),
+
+                        ]),
+
+                    }
+
+                );
+
+
+                if (!response.ok) {
+
+                    throw new Error(
+                        "Snapshot unavailable"
+                    );
+
+                }
+
+
+                const data = await response.json();
+
+
+                if (
+
+                    data.success !== true ||
+
+                    !Number.isFinite(data.snapshotTime) ||
+
+                    !Number.isFinite(data.aircraftCount) ||
+
+                    data.aircraftCount < 0 ||
+
+                    !Number.isFinite(data.snapshotAgeSeconds) ||
+
+                    data.snapshotAgeSeconds < 0 ||
+
+                    !Number.isFinite(data.ttlSeconds) ||
+
+                    data.ttlSeconds <= 0
+
+                ) {
+
+                    throw new Error(
+                        "Invalid snapshot statistics"
+                    );
+
+                }
+
+
+                if (controller.signal.aborted) {
+
+                    return;
+
+                }
+
+
+                const receivedAt = Date.now();
+
+                setNow(receivedAt);
+
+
+                setStats({
+
+                    snapshotTime:
+                        data.snapshotTime,
+
+                    aircraftCount:
+                        data.aircraftCount,
+
+                    snapshotAgeSeconds:
+                        data.snapshotAgeSeconds,
+
+                    ttlSeconds:
+                        data.ttlSeconds,
+
+                    receivedAt,
+
+                });
+
+
+                setConnectionState("ok");
+
+
+            } catch {
+
+                if (!controller.signal.aborted) {
+
+                    setConnectionState("error");
+
+                }
+
+            } finally {
+
+                if (!controller.signal.aborted) {
+
+                    timer = setTimeout(
+
+                        poll,
+
+                        STATS_POLL_INTERVAL
+
+                    );
+
+                }
+
+            }
+
+        }
+
+
+        void poll();
+
+
+        return () => {
+
+            controller.abort();
+
+            clearTimeout(timer);
+
+            clearInterval(clock);
+
+        };
+
+    }, []);
+
+
+    // ======================================
+    // SNAPSHOT FRESHNESS
+    // ======================================
+
+    const elapsed = stats
+
+        ? Math.max(
+            0,
+            (now - stats.receivedAt) / 1000
+        )
+
+        : 0;
+
+
+    const age = stats
+
+        ? Math.floor(
+            stats.snapshotAgeSeconds + elapsed
+        )
+
+        : null;
+
+
+    const expired =
+
+        stats !== null &&
+
+        elapsed >= stats.ttlSeconds;
+
+
+    const healthy =
+
+        connectionState === "ok" &&
+
+        !expired &&
+
+        age !== null &&
+
+        age < 180;
+
+
+    const status =
+
+        connectionState === "loading"
+
+            ? "Connecting"
+
+            : healthy
+
+                ? "Live snapshot"
+
+                : "Feed unavailable";
+
+
+    // ======================================
+    // HEADER INTERFACE
+    // ======================================
+
+    return (
+
+        <header
+
+            className="
+                relative z-30
+                flex shrink-0 flex-wrap
+                items-center justify-between
+                gap-x-5 gap-y-3
+                border-b border-slate-300
+                bg-white
+                px-4 py-3
+                sm:px-6
+            "
+
+        >
+
+            {/* APPLICATION BRANDING */}
+
+            <div className="flex items-center gap-3">
+
+                <div
+
+                    className="
+                        grid h-10 w-10
+                        place-items-center
+                        rounded-lg
+                        border border-blue-100
+                        bg-blue-50
+                        text-blue-800
+                    "
+
+                >
+
+                    <RadarIcon />
+
+                </div>
+
+
+                <div>
+
+                    <h1
+
+                        className="
+                            text-lg font-semibold
+                            tracking-tight
+                            text-slate-800
+                        "
+
+                    >
+
+                        Airspace
+
+                    </h1>
+
+
+                    <p className="text-xs text-slate-600">
+
+                        Global flight tracker
+
+                    </p>
+
+                </div>
+
+            </div>
+
+
+            {/* GLOBAL TELEMETRY STATISTICS */}
+
+            <div
+
+                className="
+                    flex flex-wrap items-center
+                    gap-x-5 gap-y-2
+                    text-xs tabular-nums
+                "
+
+            >
+
+                {/* AIRCRAFT COUNT */}
+
+                <div>
+
+                    <p className="text-slate-600">
+
+                        {healthy
+
+                            ? "Aircraft in snapshot"
+
+                            : "Last aircraft count"}
+
+                    </p>
+
+
+                    <p
+
+                        className="
+                            text-sm font-semibold
+                            text-slate-800
+                        "
+
+                    >
+
+                        {stats
+
+                            ? stats.aircraftCount.toLocaleString("en-US")
+
+                            : "—"}
+
+                    </p>
+
+                </div>
+
+
+                {/* SNAPSHOT AGE */}
+
+                <div
+
+                    className="
+                        border-l border-slate-200
+                        pl-4
+                    "
+
+                >
+
+                    <p className="text-slate-600">
+
+                        Snapshot age
+
+                    </p>
+
+
+                    <p
+
+                        className="
+                            text-sm font-semibold
+                            text-slate-800
+                        "
+
+                    >
+
+                        {age === null
+
+                            ? "—"
+
+                            : `${age} s`}
+
+                    </p>
+
+                </div>
+
+
+                {/* CONNECTION STATUS */}
+
+                <span
+
+                    role="status"
+
+                    className={`
+                        inline-flex items-center
+                        gap-2 rounded-md border
+                        px-2.5 py-1.5 font-medium
+                        ${
+                            healthy
+
+                                ? "border-green-200 bg-green-50 text-green-800"
+
+                                : "border-slate-200 bg-slate-50 text-slate-700"
+                        }
+                    `}
+
+                >
+
+                    <span
+
+                        className={`
+                            h-2 w-2 rounded-full
+                            ${
+                                healthy
+
+                                    ? "bg-green-600"
+
+                                    : "bg-slate-400"
+                            }
+                        `}
+
+                    />
+
+
+                    {status}
+
+                </span>
+
+            </div>
+
+        </header>
+
+    );
 
 }
 
@@ -63,11 +618,19 @@ export default function GlobeCanvas() {
     const [selectedAircraft, setSelectedAircraft] =
         useState<Flight | null>(null);
 
-    const [isFollowing, setIsFollowing] = useState(false);
-    const trackingPositionRef = useRef<AircraftTrackingPosition>({
-        icao24: null,
-        position: new Vector3(),
-    });
+
+    const [isFollowing, setIsFollowing] =
+        useState(false);
+
+
+    const trackingPositionRef =
+        useRef<AircraftTrackingPosition>({
+
+            icao24: null,
+
+            position: new Vector3(),
+
+        });
 
 
     // ======================================
@@ -76,6 +639,7 @@ export default function GlobeCanvas() {
 
     const [focusRequest, setFocusRequest] =
         useState<CameraFocusRequest | null>(null);
+
 
     const focusRequestId = useRef(0);
 
@@ -89,11 +653,17 @@ export default function GlobeCanvas() {
 
 
     const selectedIcao24 =
-        selectedAircraft?.icao24.toUpperCase() ?? null;
+
+        selectedAircraft?.icao24.toUpperCase() ??
+
+        null;
 
 
     const selectedCallsign =
-        selectedAircraft?.callsign?.trim().toUpperCase() ?? "";
+
+        selectedAircraft?.callsign?.trim().toUpperCase() ??
+
+        "";
 
 
     const selectionKey = selectedIcao24
@@ -104,21 +674,28 @@ export default function GlobeCanvas() {
 
 
     const activeEnrichment =
+
         enrichment?.key === selectionKey
+
             ? enrichment
+
             : null;
 
 
     const aircraftDetails =
+
         activeEnrichment?.details ?? null;
 
 
     const detailsLoading =
+
         selectionKey !== null &&
+
         activeEnrichment === null;
 
 
     const detailsError =
+
         activeEnrichment?.error ?? null;
 
 
@@ -129,10 +706,14 @@ export default function GlobeCanvas() {
     useEffect(() => {
 
         if (!selectedIcao24 || !selectionKey) {
+
             return;
+
         }
 
+
         const controller = new AbortController();
+
 
         async function fetchAircraftDetails() {
 
@@ -184,7 +765,9 @@ export default function GlobeCanvas() {
 
 
                 if (controller.signal.aborted) {
+
                     return;
+
                 }
 
 
@@ -202,7 +785,9 @@ export default function GlobeCanvas() {
             } catch (error) {
 
                 if (controller.signal.aborted) {
+
                     return;
+
                 }
 
 
@@ -213,8 +798,11 @@ export default function GlobeCanvas() {
                     details: null,
 
                     error:
+
                         error instanceof Error
+
                             ? error.message
+
                             : "Aircraft information unavailable",
 
                 });
@@ -232,7 +820,6 @@ export default function GlobeCanvas() {
             controller.abort();
 
         };
-
 
     }, [
 
@@ -254,7 +841,9 @@ export default function GlobeCanvas() {
         (flight: Flight) => {
 
             setSelectedAircraft(flight);
+
             setIsFollowing(false);
+
             setFocusRequest(null);
 
         },
@@ -272,21 +861,18 @@ export default function GlobeCanvas() {
 
         (flight: Flight) => {
 
-            // Open information panel.
             setIsFollowing(false);
+
             setSelectedAircraft(flight);
 
-
-            // Generate a unique focus request.
 
             focusRequestId.current += 1;
 
 
-            // Focus the camera on the selected aircraft.
-
             setFocusRequest({
 
                 id: focusRequestId.current,
+
                 aircraftId: flight.icao24,
 
                 latitude: flight.latitude,
@@ -307,27 +893,62 @@ export default function GlobeCanvas() {
     // ======================================
 
     const stopFollowing = useCallback(() => {
+
         setIsFollowing(false);
+
         setFocusRequest(null);
+
     }, []);
 
+
     const toggleFollowing = useCallback(() => {
+
         if (isFollowing) {
+
             stopFollowing();
+
             return;
+
         }
-        if (!selectedAircraft) return;
+
+
+        if (!selectedAircraft) {
+
+            return;
+
+        }
+
 
         setIsFollowing(true);
+
+
         focusRequestId.current += 1;
+
+
         setFocusRequest({
+
             id: focusRequestId.current,
+
             aircraftId: selectedAircraft.icao24,
+
             latitude: selectedAircraft.latitude,
+
             longitude: selectedAircraft.longitude,
+
             preserveDistance: true,
+
         });
-    }, [isFollowing, selectedAircraft, stopFollowing]);
+
+    }, [
+
+        isFollowing,
+
+        selectedAircraft,
+
+        stopFollowing,
+
+    ]);
+
 
     // ======================================
     // UPDATE SELECTED AIRCRAFT TELEMETRY
@@ -353,19 +974,27 @@ export default function GlobeCanvas() {
 
 
                 const previousTime =
+
                     previous.timePosition ??
+
                     previous.lastContact ??
+
                     -Infinity;
 
 
                 const incomingTime =
+
                     flight.timePosition ??
+
                     flight.lastContact ??
+
                     -Infinity;
 
 
                 if (incomingTime < previousTime) {
+
                     return previous;
+
                 }
 
 
@@ -387,6 +1016,7 @@ export default function GlobeCanvas() {
     const clearSelection = useCallback(() => {
 
         setSelectedAircraft(null);
+
         setIsFollowing(false);
 
         setEnrichment(null);
@@ -405,200 +1035,245 @@ export default function GlobeCanvas() {
         <div
 
             className="
-                relative h-[100dvh]
-                w-full overflow-hidden
+                flex h-dvh w-full
+                flex-col overflow-hidden
+                bg-slate-200
             "
-
-            style={{
-                backgroundColor:
-                    SCENE_CONFIG.backgroundColor,
-            }}
 
         >
 
-            {/* THREE.JS CANVAS */}
+            {/* APPLICATION HEADER */}
 
-            <Canvas
+            <TelemetryHeader />
 
-                camera={{
 
-                    position: [0, 0, 15],
+            {/* GLOBE WORKSPACE */}
 
-                    fov: CAMERA_CONFIG.fov,
+            <div
 
-                    near: CAMERA_CONFIG.near,
-
-                    far: CAMERA_CONFIG.far,
-
-                }}
-
-                dpr={[1, 2]}
-
-                style={{
-
-                    width: "100%",
-
-                    height: "100%",
-
-                }}
-
-                onPointerMissed={clearSelection}
+                className="
+                    relative min-h-0 flex-1
+                    overflow-hidden
+                    bg-slate-200
+                "
 
             >
 
-                <color
+                {/* THREE.JS CANVAS */}
 
-                    attach="background"
+                <Canvas
 
-                    args={[
-                        SCENE_CONFIG.backgroundColor,
-                    ]}
+                    camera={{
 
-                />
+                        position: INITIAL_CAMERA_POSITION,
 
+                        fov: CAMERA_CONFIG.fov,
 
-                <Suspense fallback={null}>
+                        near: CAMERA_CONFIG.near,
 
+                        far: CAMERA_CONFIG.far,
 
-                    {/* GLOBE SCENE */}
+                    }}
 
-                    <GlobeScene
-                        trackingPositionRef={trackingPositionRef}
+                    dpr={[1, 2]}
 
-                        selectedAircraftId={
-                            selectedAircraft?.icao24 ?? null
-                        }
+                    className="h-full w-full"
 
-                        selectedRoute={
-                            aircraftDetails?.route ?? null
-                        }
-
-                        onAircraftSelect={
-                            handleAircraftSelect
-                        }
-
-                        onAircraftUpdate={
-                            handleAircraftUpdate
-                        }
-
-                    />
-
-
-                    {/* PROGRAMMATIC CAMERA CONTROL */}
-
-                    <CameraControlBridge
-
-                        focusRequest={focusRequest}
-                        trackingPositionRef={trackingPositionRef}
-                        followAircraftId={isFollowing ? selectedAircraft?.icao24 ?? null : null}
-                        onStopFollowing={stopFollowing}
-
-                    />
-
-
-                </Suspense>
-
-            </Canvas>
-
-
-            {/* GLOBAL FLIGHT SEARCH */}
-
-            <FlightSearch
-
-                onAircraftSelect={handleSearchSelect}
-
-            />
-
-
-            {/* AIRCRAFT INFORMATION PANEL */}
-
-            {selectedAircraft && (
-
-                <FlightInformationPanel
-
-                    key={selectedAircraft.icao24}
-
-                    flight={selectedAircraft}
-
-                    details={aircraftDetails}
-
-                    detailsLoading={detailsLoading}
-
-                    detailsError={detailsError}
-
-                    onClose={clearSelection}
-                    isFollowing={isFollowing}
-                    onToggleFollowing={toggleFollowing}
-
-                />
-
-            )}
-
-
-            {/* MAP ATTRIBUTION */}
-
-            {process.env.NEXT_PUBLIC_CARTO_API_KEY && (
-
-                <div
-
-                    className="
-                        absolute bottom-2 left-3 z-40
-                        rounded-sm border border-neutral-300
-                        bg-white/90 px-2 py-1
-                        text-[10px] text-neutral-600
-                    "
+                    onPointerMissed={clearSelection}
 
                 >
 
-                    ©{" "}
+                    <color
 
-                    <a
+                        attach="background"
 
-                        href="https://www.openstreetmap.org/copyright"
+                        args={[
+                            SCENE_CONFIG.backgroundColor,
+                        ]}
 
-                        target="_blank"
+                    />
 
-                        rel="noopener noreferrer"
 
-                        className="hover:underline"
+                    <Suspense fallback={null}>
+
+
+                        {/* GLOBE SCENE */}
+
+                        <GlobeScene
+
+                            trackingPositionRef={
+                                trackingPositionRef
+                            }
+
+                            selectedAircraftId={
+                                selectedAircraft?.icao24 ?? null
+                            }
+
+                            selectedRoute={
+                                aircraftDetails?.route ?? null
+                            }
+
+                            onAircraftSelect={
+                                handleAircraftSelect
+                            }
+
+                            onAircraftUpdate={
+                                handleAircraftUpdate
+                            }
+
+                        />
+
+
+                        {/* PROGRAMMATIC CAMERA CONTROL */}
+
+                        <CameraControlBridge
+
+                            focusRequest={focusRequest}
+
+                            trackingPositionRef={
+                                trackingPositionRef
+                            }
+
+                            followAircraftId={
+
+                                isFollowing
+
+                                    ? selectedAircraft?.icao24 ?? null
+
+                                    : null
+
+                            }
+
+                            onStopFollowing={
+                                stopFollowing
+                            }
+
+                        />
+
+                    </Suspense>
+
+                </Canvas>
+
+
+                {/* GLOBAL FLIGHT SEARCH */}
+
+                <FlightSearch
+
+                    onAircraftSelect={handleSearchSelect}
+
+                />
+
+
+                {/* AIRCRAFT INFORMATION PANEL */}
+
+                {selectedAircraft && (
+
+                    <FlightInformationPanel
+
+                        key={selectedAircraft.icao24}
+
+                        flight={selectedAircraft}
+
+                        details={aircraftDetails}
+
+                        detailsLoading={detailsLoading}
+
+                        detailsError={detailsError}
+
+                        onClose={clearSelection}
+
+                        isFollowing={isFollowing}
+
+                        onToggleFollowing={toggleFollowing}
+
+                    />
+
+                )}
+
+
+                {/* MAP ATTRIBUTION */}
+
+                {process.env.NEXT_PUBLIC_CARTO_API_KEY && (
+
+                    <div
+
+                        className="
+                            absolute bottom-2 left-3 z-40
+                            max-w-[calc(100%-1.5rem)]
+                            rounded-sm
+                            border border-slate-300
+                            bg-white
+                            px-2 py-1
+                            text-[10px]
+                            text-slate-600
+                        "
 
                     >
 
-                        OpenStreetMap contributors
+                        ©{" "}
 
-                    </a>
+                        <a
 
-                    {" · © "}
+                            href="https://www.openstreetmap.org/copyright"
 
-                    <a
+                            target="_blank"
 
-                        href="https://carto.com/attribution/"
+                            rel="noopener noreferrer"
 
-                        target="_blank"
+                            className="hover:underline"
 
-                        rel="noopener noreferrer"
+                        >
 
-                        className="hover:underline"
+                            OpenStreetMap contributors
 
-                    >
+                        </a>
 
-                        CARTO
 
-                    </a>
+                        {" · © "}
+
+
+                        <a
+
+                            href="https://carto.com/attribution/"
+
+                            target="_blank"
+
+                            rel="noopener noreferrer"
+
+                            className="hover:underline"
+
+                        >
+
+                            CARTO
+
+                        </a>
+
+                    </div>
+
+                )}
+
+
+                {/* CAMERA CONTROLS */}
+
+                <div
+
+                    className={
+
+                        selectedAircraft
+
+                            ? "hidden sm:contents"
+
+                            : "contents"
+
+                    }
+
+                >
+
+                    <CameraControlPanel />
 
                 </div>
 
-            )}
-
-
-            {/* CAMERA CONTROLS */}
-
-            {process.env.NEXT_PUBLIC_ENABLE_PERF_MONITOR ===
-                "true" && (
-
-                <CameraControlPanel />
-
-            )}
+            </div>
 
         </div>
 
