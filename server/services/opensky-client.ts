@@ -1,6 +1,12 @@
-import type {
-    OpenSkyResponse,
+import {
+    isOpenSkyResponse,
+    type OpenSkyResponse,
 } from "../../lib/opensky-parser";
+
+import {
+    TelemetryProviderError,
+    parseRetryAfterMs,
+} from "../../lib/telemetry/errors";
 
 import {
     getOpenSkyAccessToken,
@@ -13,21 +19,29 @@ import {
 const OPENSKY_BASE_URL =
     "https://opensky-network.org/api/states/all";
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 
 // GEOGRAPHIC BOUNDING BOX
 
 export interface BoundingBox {
-
     lamin: number;
-
     lomin: number;
-
     lamax: number;
-
     lomax: number;
+}
 
+
+// OPTIONAL REQUEST CONFIGURATION
+
+export interface OpenSkyRequestOptions {
+    readonly requestTimeoutMs?: number;
+    readonly signal?: AbortSignal;
+
+    // Executed before every aircraft states HTTP request.
+    // Used by the ingestion worker for quota enforcement.
+
+    readonly beforeRequest?: () => Promise<void>;
 }
 
 
@@ -36,19 +50,13 @@ export interface BoundingBox {
 export class OpenSkyApiError extends Error {
 
     constructor(
-
         public readonly status: number,
-
         public readonly retryAfterSeconds: number | null
-
     ) {
-
         super(`OpenSky API error: ${status}`);
 
         this.name = "OpenSkyApiError";
-
     }
-
 }
 
 
@@ -62,113 +70,173 @@ function getRetryAfterSeconds(
         "X-Rate-Limit-Retry-After-Seconds"
     );
 
+    if (
+        customHeader !== null &&
+        customHeader.trim() !== ""
+    ) {
+
+        const seconds = Math.ceil(
+            Number(customHeader)
+        );
+
+        if (
+            Number.isSafeInteger(seconds) &&
+            seconds >= 0 &&
+            Number.isSafeInteger(seconds * 1000)
+        ) {
+            return seconds;
+        }
+    }
+
     const standardHeader = response.headers.get(
         "Retry-After"
     );
 
+    const retryAfterMs =
+        parseRetryAfterMs(standardHeader);
 
-    // OPENSKY SPECIFIC RATE LIMIT HEADER
-
-    if (customHeader !== null) {
-
-        const seconds = Number(customHeader);
-
-        if (
-            Number.isFinite(seconds) &&
-            seconds >= 0
-        ) {
-
-            return Math.ceil(seconds);
-
-        }
-
-    }
-
-
-    // STANDARD HTTP RETRY HEADER
-
-    if (standardHeader !== null) {
-
-        const seconds = Number(standardHeader);
-
-        if (
-            Number.isFinite(seconds) &&
-            seconds >= 0
-        ) {
-
-            return Math.ceil(seconds);
-
-        }
-
-
-        // HANDLE HTTP DATE FORMAT
-
-        const retryDate = Date.parse(
-            standardHeader
-        );
-
-        if (Number.isFinite(retryDate)) {
-
-            return Math.max(
-
-                0,
-
-                Math.ceil(
-                    (retryDate - Date.now()) / 1000
-                )
-
-            );
-
-        }
-
-    }
-
-
-    return null;
-
+    return retryAfterMs === undefined
+        ? null
+        : Math.ceil(retryAfterMs / 1000);
 }
 
 
-// AUTHENTICATED REQUEST
+// SAFELY RELEASE RESPONSE BODY
+
+async function releaseResponse(
+    response: Response
+): Promise<void> {
+
+    try {
+        await response.body?.cancel();
+    } catch {
+        // Cleanup failures must not hide API errors.
+    }
+}
+
+
+// AUTHENTICATED HTTP REQUEST
 
 async function requestStates(
-
     url: string,
-
-    token: string
-
+    token: string,
+    signal: AbortSignal,
+    beforeRequest?: () => Promise<void>
 ): Promise<Response> {
 
-    return fetch(url, {
+    // Do not reserve credits for an already cancelled request.
 
-        method: "GET",
+    signal.throwIfAborted();
 
-        headers: {
 
-            Authorization: `Bearer ${token}`,
+    // RESERVE REQUEST BUDGET
+    //
+    // If the budget is exhausted, this callback throws
+    // and the HTTP request is never executed.
 
-            Accept: "application/json",
+    await beforeRequest?.();
 
-        },
 
-        cache: "no-store",
+    // CHECK CANCELLATION AFTER BUDGET RESERVATION
 
-        signal: AbortSignal.timeout(
-            REQUEST_TIMEOUT_MS
-        ),
+    signal.throwIfAborted();
 
-    });
 
+    // EXECUTE HTTP REQUEST
+
+    try {
+
+        return await fetch(url, {
+
+            method: "GET",
+
+            headers: {
+                Authorization: `Bearer ${token}`,
+                Accept: "application/json",
+            },
+
+            cache: "no-store",
+
+            signal,
+
+        });
+
+    } catch (error) {
+
+        // Cancellation is classified by the caller.
+
+        if (signal.aborted) {
+            throw signal.reason;
+        }
+
+
+        // NORMALIZE NETWORK FAILURES
+
+        if (error instanceof TypeError) {
+
+            throw new TelemetryProviderError({
+
+                provider: "opensky",
+
+                code: "NETWORK_ERROR",
+
+                message: "OpenSky network request failed",
+
+                cause: error,
+
+            });
+        }
+
+        throw error;
+    }
 }
 
 
 // FETCH AIRCRAFT STATES
 
 export async function fetchOpenSkyStates(
-
-    bounds?: BoundingBox
-
+    bounds?: BoundingBox,
+    options: OpenSkyRequestOptions = {}
 ): Promise<OpenSkyResponse> {
+
+    const timeoutMs =
+        options.requestTimeoutMs ??
+        DEFAULT_REQUEST_TIMEOUT_MS;
+
+
+    // VALIDATE TIMEOUT
+
+    if (
+        !Number.isSafeInteger(timeoutMs) ||
+        timeoutMs < 1000 ||
+        timeoutMs > 120_000
+    ) {
+
+        throw new TelemetryProviderError({
+
+            provider: "opensky",
+
+            code: "INVALID_REQUEST",
+
+            message: "Invalid OpenSky request timeout",
+
+        });
+    }
+
+
+    // COMBINE TIMEOUT AND EXTERNAL CANCELLATION
+
+    const timeoutSignal =
+        AbortSignal.timeout(timeoutMs);
+
+    const signal = options.signal
+
+        ? AbortSignal.any([
+            options.signal,
+            timeoutSignal,
+        ])
+
+        : timeoutSignal;
 
 
     // BUILD REQUEST PARAMETERS
@@ -199,7 +267,6 @@ export async function fetchOpenSkyStates(
             "lomax",
             String(bounds.lomax)
         );
-
     }
 
 
@@ -214,138 +281,237 @@ export async function fetchOpenSkyStates(
         : OPENSKY_BASE_URL;
 
 
-    // LOG INGESTION MODE
+    try {
 
-    console.log(
+        // CHECK CANCELLATION BEFORE AUTHENTICATION
 
-        bounds
-
-            ? "OpenSky ingestion mode: REGIONAL"
-
-            : "OpenSky ingestion mode: WORLDWIDE"
-
-    );
+        signal.throwIfAborted();
 
 
-    // GET ACCESS TOKEN
-
-    let token =
-        await getOpenSkyAccessToken();
-
-
-    // FETCH AIRCRAFT
-
-    let response =
-        await requestStates(url, token);
-
-
-    // HANDLE REJECTED TOKEN
-
-    if (response.status === 401) {
-
-        console.warn(
-            "OpenSky token rejected. Renewing token..."
-        );
-
-
-        await response.body?.cancel();
-
-
-        invalidateOpenSkyAccessToken(token);
-
-
-        token =
-            await getOpenSkyAccessToken();
-
-
-        response =
-            await requestStates(url, token);
-
-    }
-
-
-    // READ REMAINING API CREDITS
-
-    const remainingCredits =
-        response.headers.get(
-            "X-Rate-Limit-Remaining"
-        );
-
-
-    if (remainingCredits !== null) {
+        // LOG INGESTION MODE
 
         console.log(
-            `OpenSky remaining credits: ${remainingCredits}`
-        );
 
-    }
+            bounds
 
+                ? "OpenSky ingestion mode: REGIONAL"
 
-    // HANDLE API ERRORS
-
-    if (!response.ok) {
-
-        const retryAfterSeconds =
-            getRetryAfterSeconds(response);
-
-
-        await response.body?.cancel();
-
-
-        throw new OpenSkyApiError(
-
-            response.status,
-
-            retryAfterSeconds
+                : "OpenSky ingestion mode: WORLDWIDE"
 
         );
 
-    }
+
+        // GET ACCESS TOKEN
+
+        let token =
+            await getOpenSkyAccessToken();
+
+        signal.throwIfAborted();
 
 
-    // PARSE RESPONSE
+        // FIRST HTTP REQUEST
+        //
+        // The beforeRequest callback reserves credits
+        // before the actual network request.
 
-    const data =
-        await response.json() as OpenSkyResponse;
+        let response = await requestStates(
 
+            url,
 
-    // VALIDATE TOP-LEVEL RESPONSE
+            token,
 
-    if (
+            signal,
 
-        !data ||
+            options.beforeRequest
 
-        typeof data.time !== "number" ||
-
-        !Number.isFinite(data.time) ||
-
-        (
-
-            data.states !== null &&
-
-            !Array.isArray(data.states)
-
-        )
-
-    ) {
-
-        throw new Error(
-            "Invalid OpenSky API response"
         );
 
+
+        // HANDLE REJECTED TOKEN
+
+        if (response.status === 401) {
+
+            console.warn(
+                "OpenSky token rejected. Renewing token..."
+            );
+
+
+            await releaseResponse(response);
+
+            signal.throwIfAborted();
+
+
+            // INVALIDATE EXPIRED OR REJECTED TOKEN
+
+            invalidateOpenSkyAccessToken(token);
+
+
+            // OBTAIN NEW TOKEN
+
+            token =
+                await getOpenSkyAccessToken();
+
+            signal.throwIfAborted();
+
+
+            // RETRY HTTP REQUEST
+            //
+            // The callback runs again because this is
+            // another actual HTTP request.
+
+            response = await requestStates(
+
+                url,
+
+                token,
+
+                signal,
+
+                options.beforeRequest
+
+            );
+        }
+
+
+        // READ REMAINING API CREDITS
+
+        const remainingCredits =
+            response.headers.get(
+                "X-Rate-Limit-Remaining"
+            );
+
+        if (remainingCredits !== null) {
+
+            console.log(
+                `OpenSky remaining credits: ${remainingCredits}`
+            );
+        }
+
+
+        // HANDLE API ERRORS
+
+        if (!response.ok) {
+
+            const retryAfterSeconds =
+                getRetryAfterSeconds(response);
+
+
+            await releaseResponse(response);
+
+
+            throw new OpenSkyApiError(
+
+                response.status,
+
+                retryAfterSeconds
+
+            );
+        }
+
+
+        // PARSE RESPONSE JSON
+
+        let data: unknown;
+
+        try {
+
+            data = await response.json();
+
+        } catch (error) {
+
+            if (signal.aborted) {
+                throw signal.reason;
+            }
+
+            if (error instanceof SyntaxError) {
+
+                throw new TelemetryProviderError({
+
+                    provider: "opensky",
+
+                    code: "INVALID_RESPONSE",
+
+                    message:
+                        "OpenSky returned invalid JSON",
+
+                    cause: error,
+
+                });
+            }
+
+            throw error;
+        }
+
+
+        // VALIDATE TOP-LEVEL RESPONSE
+
+        if (!isOpenSkyResponse(data)) {
+
+            throw new TelemetryProviderError({
+
+                provider: "opensky",
+
+                code: "INVALID_RESPONSE",
+
+                message:
+                    "Invalid OpenSky API response structure",
+
+            });
+        }
+
+
+        // FINAL CANCELLATION CHECK
+
+        signal.throwIfAborted();
+
+
+        // LOG RAW AIRCRAFT COUNT
+
+        console.log(
+            `OpenSky raw aircraft count: ${data.states?.length ?? 0}`
+        );
+
+
+        return data;
+
+
+    } catch (error) {
+
+        // EXTERNAL CANCELLATION
+
+        if (options.signal?.aborted) {
+
+            throw new TelemetryProviderError({
+
+                provider: "opensky",
+
+                code: "REQUEST_CANCELLED",
+
+                message: "OpenSky request cancelled",
+
+                cause: error,
+
+            });
+        }
+
+
+        // REQUEST TIMEOUT
+
+        if (timeoutSignal.aborted) {
+
+            throw new TelemetryProviderError({
+
+                provider: "opensky",
+
+                code: "REQUEST_TIMEOUT",
+
+                message: "OpenSky request timed out",
+
+                cause: error,
+
+            });
+        }
+
+        throw error;
     }
-
-
-    // LOG RAW AIRCRAFT COUNT
-
-    console.log(
-
-        `OpenSky raw aircraft count: ${data.states?.length ?? 0
-        }`
-
-    );
-
-
-    return data;
-
 }

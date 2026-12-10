@@ -9,7 +9,7 @@ import {
 
 // CONFIGURATION
 
-export const MAX_PREDICTION_SECONDS = 60;
+export const MAX_PREDICTION_SECONDS = 180;
 
 
 // INTERFACES

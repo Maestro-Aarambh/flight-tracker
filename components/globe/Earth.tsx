@@ -1,86 +1,246 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
+
 import type ThreeGlobe from "three-globe";
-import { Group, MeshPhongMaterial } from "three";
+
+import {
+    Group,
+    MeshBasicMaterial,
+    Matrix4,
+} from "three";
 
 import { EARTH_RADIUS } from "@/lib/geo";
 
+
+// CONFIGURATION
+
+const CARTO_API_KEY =
+    process.env.NEXT_PUBLIC_CARTO_API_KEY;
+
+const MAX_TILE_LEVEL = 14;
+
+const EARTH_TEXTURE = "/textures/earth.png";
+
+
+// EARTH COMPONENT
+
 export default function Earth() {
+
     const groupRef = useRef<Group>(null);
 
+    const globeRef = useRef<ThreeGlobe | null>(null);
+
+    const previousCameraMatrix = useRef(
+        new Matrix4()
+    );
+
+    const previousProjectionMatrix = useRef(
+        new Matrix4()
+    );
+
+    const needsUpdate = useRef(true);
+
+
+    // INITIALIZE GLOBE
+
     useEffect(() => {
+
         const group = groupRef.current;
 
         if (!group) return;
 
-        const controller = new AbortController();
+        let disposed = false;
 
         let globe: ThreeGlobe | undefined;
 
+        let material: MeshBasicMaterial | undefined;
+
         async function initializeGlobe() {
+
             try {
-                const { default: ThreeGlobe } = await import("three-globe");
 
-                const response = await fetch("/geo/countries.geojson", {
-                    signal: controller.signal,
-                });
+                const { default: ThreeGlobe } =
+                    await import("three-globe");
 
-                if (!response.ok) {
-                    throw new Error("Failed to load geographic data");
-                }
+                if (disposed) return;
 
-                const countries = await response.json();
 
-                if (controller.signal.aborted) return;
+                // CREATE GLOBE
 
                 globe = new ThreeGlobe({
                     animateIn: false,
                 });
 
+
+                // LIGHTING-INDEPENDENT MATERIAL
+
+                material = new MeshBasicMaterial({
+                    color: "#ffffff",
+                    toneMapped: false,
+                });
+
+
+                // BASE EARTH CONFIGURATION
+
                 globe
-                    .hexPolygonsData(countries.features)
-                    .hexPolygonResolution(4)
-                    .hexPolygonMargin(0.65)
-                    .hexPolygonUseDots(true)
-                    .hexPolygonColor(() => "#8495c9")
-                    .hexPolygonAltitude(0.002)
-                    .showAtmosphere(true)
-                    .atmosphereColor("#4565b5")
-                    .atmosphereAltitude(0.12);
+                    .globeMaterial(material)
+                    .globeImageUrl(EARTH_TEXTURE)
+                    .globeCurvatureResolution(1)
+                    .showAtmosphere(false);
 
-                const material =
-                    globe.globeMaterial() as MeshPhongMaterial;
 
-                material.color.set("#080e35");
-                material.emissive.set("#080e35");
-                material.emissiveIntensity = 0.25;
-                material.shininess = 5;
+                // CARTO DYNAMIC MAP TILES
+
+                if (CARTO_API_KEY) {
+
+                    globe
+                        .globeTileEngineUrl(
+                            (x, y, level) =>
+
+                                `https://basemaps.cartocdn.com/rastertiles/voyager/${level}/${x}/${y}.png` +
+
+                                `?key=${encodeURIComponent(CARTO_API_KEY)}`
+                        )
+                        .globeTileEngineMaxLevel(
+                            MAX_TILE_LEVEL
+                        );
+
+                } else {
+
+                    console.warn(
+                        "CARTO API key missing. Using Earth texture."
+                    );
+
+                }
+
+
+                // MATCH EXISTING WORLD SCALE
 
                 globe.scale.setScalar(
-                    EARTH_RADIUS / globe.getGlobeRadius()
+                    EARTH_RADIUS /
+                    globe.getGlobeRadius()
                 );
+
+
+                // ADD GLOBE TO SCENE
 
                 group?.add(globe);
 
+                globe.updateMatrixWorld(true);
+
+                globeRef.current = globe;
+
+                needsUpdate.current = true;
+
             } catch (error) {
-                if (!controller.signal.aborted) {
-                    console.error("Globe initialization failed:", error);
+
+                if (!disposed) {
+
+                    console.error(
+                        "Earth initialization failed:",
+                        error
+                    );
+
                 }
             }
         }
 
         void initializeGlobe();
 
+
+        // CLEANUP
+
         return () => {
-            controller.abort();
+
+            disposed = true;
+
+            globeRef.current = null;
 
             if (globe) {
-                group.remove(globe);
+
                 globe.pauseAnimation();
+
+                if (CARTO_API_KEY) {
+
+                    globe.globeTileEngineClearCache();
+
+                }
+
+                group.remove(globe);
             }
+
+            material?.dispose();
+
         };
+
     }, []);
 
+
+    // CAMERA-AWARE TILE LOADING
+
+    useFrame(({ camera }) => {
+
+        const globe = globeRef.current;
+
+        if (!globe || !CARTO_API_KEY) {
+            return;
+        }
+
+
+        // ENSURE CAMERA MATRICES ARE CURRENT
+
+        camera.updateMatrixWorld(true);
+
+
+        // DETECT CAMERA MOVEMENT
+
+        const cameraChanged =
+            !previousCameraMatrix.current.equals(
+                camera.matrixWorld
+            );
+
+
+        // DETECT PROJECTION CHANGES
+
+        const projectionChanged =
+            !previousProjectionMatrix.current.equals(
+                camera.projectionMatrix
+            );
+
+
+        // SKIP UNNECESSARY TILE ENGINE UPDATES
+
+        if (
+            !needsUpdate.current &&
+            !cameraChanged &&
+            !projectionChanged
+        ) {
+            return;
+        }
+
+
+        // SYNCHRONIZE TILE ENGINE WITH CAMERA
+
+        globe.setPointOfView(camera);
+
+
+        // STORE CURRENT CAMERA STATE
+
+        previousCameraMatrix.current.copy(
+            camera.matrixWorld
+        );
+
+        previousProjectionMatrix.current.copy(
+            camera.projectionMatrix
+        );
+
+        needsUpdate.current = false;
+
+    }, -0.2);
+
+
     return <group ref={groupRef} />;
+
 }

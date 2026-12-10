@@ -2,3 +2,5 @@ allowBuilds:
   esbuild: true
   sharp: false
   unrs-resolver: false
+patchedDependencies:
+  three-slippy-map-globe@1.0.6: patches/three-slippy-map-globe@1.0.6.patch

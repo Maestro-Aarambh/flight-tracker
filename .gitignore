@@ -34,6 +34,10 @@ yarn-error.log*
 .env*
 !.env.example
 credentials.json
+aircraft-persistence-context.txt
+flight-search-context.txt
+aircraft-follow-context.txt
+follow-source.txt
 # vercel
 .vercel
 

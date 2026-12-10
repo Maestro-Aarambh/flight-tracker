@@ -1,18 +1,20 @@
 "use client";
 
 import { useRef } from "react";
-
 import { useFrame } from "@react-three/fiber";
-
 import { OrbitControls } from "@react-three/drei";
 
-import { MathUtils } from "three";
+import {
+    MathUtils,
+    PerspectiveCamera,
+} from "three";
 
 import type {
     OrbitControls as OrbitControlsImpl,
 } from "three-stdlib";
 
 import { RENDER_CONFIG } from "@/lib/render-config";
+import { EARTH_RADIUS } from "@/lib/geo";
 
 const CONFIG = RENDER_CONFIG.camera;
 
@@ -25,39 +27,102 @@ export default function CameraController() {
 
         const controls = controlsRef.current;
 
-        if (!controls) return;
+        if (
+            !controls ||
+            !(camera instanceof PerspectiveCamera)
+        ) {
+            return;
+        }
 
-        // Distance from camera to orbit target
+        // CAMERA DISTANCE
+
         const distance = camera.position.distanceTo(
             controls.target
         );
 
-        // Normalize camera distance between 0 and 1
-        const distanceRatio = MathUtils.clamp(
-            (
-                distance - CONFIG.minDistance
-            ) /
-            (
-                CONFIG.maxDistance -
-                CONFIG.minDistance
-            ),
+        // ALTITUDE ABOVE EARTH
+
+        const altitude = Math.max(
+            distance - EARTH_RADIUS,
+            CONFIG.minDistance - EARTH_RADIUS
+        );
+
+        const minAltitude =
+            CONFIG.minDistance - EARTH_RADIUS;
+
+        const maxAltitude =
+            CONFIG.maxDistance - EARTH_RADIUS;
+
+        // LOGARITHMIC ZOOM NORMALIZATION
+
+        const altitudeRatio = MathUtils.clamp(
+            Math.log(altitude / minAltitude) /
+            Math.log(maxAltitude / minAltitude),
             0,
             1
         );
 
-        // Nonlinear rotation sensitivity
+        // ALTITUDE-DEPENDENT ROTATION SPEED
+
         const rotationSpeed = MathUtils.lerp(
             CONFIG.minRotateSpeed,
             CONFIG.maxRotateSpeed,
             Math.pow(
-                distanceRatio,
+                altitudeRatio,
                 CONFIG.rotationExponent
             )
         );
 
-        // Update camera controls directly
-        controls.rotateSpeed = rotationSpeed;
-    });
+        // Keep angular movement proportional
+        // to the camera's altitude.
+
+        const altitudeLimitedSpeed =
+            CONFIG.maxRotateSpeed *
+            (altitude / maxAltitude);
+
+        controls.rotateSpeed = MathUtils.clamp(
+            Math.min(
+                rotationSpeed,
+                altitudeLimitedSpeed
+            ),
+            CONFIG.minRotateSpeed,
+            CONFIG.maxRotateSpeed
+        );
+
+        // DYNAMIC NEAR CLIPPING PLANE
+
+        const near = MathUtils.clamp(
+            altitude * CONFIG.nearAltitudeFactor,
+            CONFIG.minNear,
+            CONFIG.maxNear
+        );
+
+        // DYNAMIC FAR CLIPPING PLANE
+
+        const far =
+            distance +
+            EARTH_RADIUS +
+            CONFIG.farPadding;
+
+        // UPDATE PROJECTION ONLY WHEN NECESSARY
+
+        const nearChanged =
+            Math.abs(camera.near - near) >
+            camera.near * 0.001;
+
+        const farChanged =
+            Math.abs(camera.far - far) >
+            camera.far * 0.001;
+
+        if (nearChanged || farChanged) {
+
+            camera.near = near;
+            camera.far = far;
+
+            camera.updateProjectionMatrix();
+        }
+
+    }, -0.25);
 
     return (
         <OrbitControls

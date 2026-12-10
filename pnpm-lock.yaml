@@ -181,6 +181,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  three-slippy-map-globe@1.0.6: 2feb838a0b4ea3e64b0328b5f3a13d0f22088633ce3ef2285eaa3408a6ac320c
+
 importers:
 
   .:
@@ -5249,14 +5252,14 @@ snapshots:
       three: 0.187.0
       three-conic-polygon-geometry: 2.1.5(three@0.187.0)
       three-geojson-geometry: 2.1.2(three@0.187.0)
-      three-slippy-map-globe: 1.0.6(three@0.187.0)
+      three-slippy-map-globe: 1.0.6(patch_hash=2feb838a0b4ea3e64b0328b5f3a13d0f22088633ce3ef2285eaa3408a6ac320c)(three@0.187.0)
       tinycolor2: 1.6.0
 
   three-mesh-bvh@0.8.3(three@0.187.0):
     dependencies:
       three: 0.187.0
 
-  three-slippy-map-globe@1.0.6(three@0.187.0):
+  three-slippy-map-globe@1.0.6(patch_hash=2feb838a0b4ea3e64b0328b5f3a13d0f22088633ce3ef2285eaa3408a6ac320c)(three@0.187.0):
     dependencies:
       d3-geo: 3.1.2
       d3-octree: 1.1.0

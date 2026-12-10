@@ -52,7 +52,7 @@ function normalizeLongitude(longitude: number): number {
 }
 
 function getObservationTime(flight: Flight): number {
-    return flight.timePosition ?? flight.lastContact;
+   return flight.timePosition ?? flight.lastContact ?? -Infinity;
 }
 
 

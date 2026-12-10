@@ -1,16 +1,16 @@
 "use client";
 
-import { useRef } from "react";
+import {
+    useRef,
+} from "react";
 
-import { useFrame } from "@react-three/fiber";
+import {
+    useFrame,
+} from "@react-three/fiber";
 
 import {
     aircraftRenderStats,
 } from "@/lib/render-stats";
-
-import {
-    INSTANCE_MATRIX_BYTES,
-} from "@/lib/instance-buffer";
 
 import {
     CPU_PROFILE_STAGES,
@@ -24,9 +24,18 @@ import {
 } from "@/lib/cpu-profile-runtime";
 
 import {
-    estimateFullStageTimeMs,
     isFrameLevelProfileStage,
+    estimateFullStageTimeMs,
 } from "@/lib/aircraft-profile-sampling";
+
+import {
+    predictionRenderStats,
+} from "@/lib/prediction-render-stats";
+
+import {
+    PredictionStatsAccumulator,
+    validatePredictionFrame,
+} from "@/lib/prediction-stats-accumulator";
 
 
 // =============================================
@@ -39,6 +48,13 @@ const TARGET_FPS = 60;
 
 const TARGET_FRAME_BUDGET_MS =
     1000 / TARGET_FPS;
+
+const BYTES_PER_MB = 1_000_000;
+
+const INSTANCE_MATRIX_BYTES =
+    16 * Float32Array.BYTES_PER_ELEMENT;
+
+const PERFORMANCE_MONITOR_PRIORITY = 0;
 
 
 // =============================================
@@ -53,6 +69,42 @@ interface PerformanceMonitorProps {
 
 
 // =============================================
+// FORMATTING UTILITIES
+// =============================================
+
+function percentage(
+    numerator: number,
+    denominator: number
+): number {
+
+    return denominator > 0
+
+        ? numerator / denominator * 100
+
+        : 0;
+
+}
+
+
+function formatPercentage(
+    value: number
+): string {
+
+    return `${value.toFixed(2)}%`;
+
+}
+
+
+function bytesToMB(
+    bytes: number
+): number {
+
+    return bytes / BYTES_PER_MB;
+
+}
+
+
+// =============================================
 // PERFORMANCE MONITOR
 // =============================================
 
@@ -61,47 +113,84 @@ export default function PerformanceMonitor({
 }: PerformanceMonitorProps) {
 
 
-    // FRAME TIMING STORAGE
+    // FRAME TIMING STATE
 
     const frameTimesRef =
         useRef<number[]>([]);
 
-    const lastReportRef =
-        useRef<number>(0);
+    const lastReportTimeRef =
+        useRef<number | null>(null);
 
 
-    // LOD INTERVAL STATISTICS
+    // LOD TRANSITION ACCUMULATION
 
     const lodTransitionsRef =
-        useRef<number>(0);
+        useRef(0);
 
 
-    // MATRIX TRANSFER ACCUMULATORS
+    // MATRIX BUFFER ACCUMULATION
 
-    const matrixUploadBytesRef =
-        useRef<number>(0);
+    const matrixUploadedBytesRef =
+        useRef(0);
 
     const matrixFullUploadBytesRef =
-        useRef<number>(0);
+        useRef(0);
 
 
     // =========================================
-    // PERFORMANCE MONITORING LOOP
+    // PERSISTENT PREDICTION ACCUMULATOR
+    // =========================================
+
+    const predictionAccumulatorRef =
+        useRef<PredictionStatsAccumulator | null>(
+            null
+        );
+
+
+    if (predictionAccumulatorRef.current === null) {
+
+        predictionAccumulatorRef.current =
+            new PredictionStatsAccumulator();
+
+    }
+
+
+    const predictionAccumulator =
+        predictionAccumulatorRef.current;
+
+
+    // =========================================
+    // PERFORMANCE SAMPLING LOOP
     // =========================================
 
     useFrame(({ gl, camera }, delta) => {
 
 
-        const currentTime =
+        const now =
             performance.now();
 
 
+        // =====================================
         // INITIALIZE REPORTING INTERVAL
+        // =====================================
 
-        if (lastReportRef.current === 0) {
+        if (lastReportTimeRef.current === null) {
 
-            lastReportRef.current =
-                currentTime;
+
+            lastReportTimeRef.current =
+                now;
+
+
+            frameTimesRef.current.length = 0;
+
+            lodTransitionsRef.current = 0;
+
+            matrixUploadedBytesRef.current = 0;
+
+            matrixFullUploadBytesRef.current = 0;
+
+
+            predictionAccumulator.reset();
 
 
             if (CPU_PROFILING_ENABLED) {
@@ -116,7 +205,7 @@ export default function PerformanceMonitor({
 
 
         // =====================================
-        // RECORD FRAME INTERVAL
+        // VALIDATE FRAME TIMING
         // =====================================
 
         const frameTimeMs =
@@ -124,61 +213,73 @@ export default function PerformanceMonitor({
 
 
         if (
+
             !Number.isFinite(frameTimeMs) ||
+
             frameTimeMs <= 0
+
         ) {
 
             return;
 
         }
 
+
+        // RECORD FRAME DURATION
 
         frameTimesRef.current.push(
             frameTimeMs
         );
 
 
-        // ACCUMULATE LOD TRANSITIONS
+        // =====================================
+        // ACCUMULATE RENDER STATISTICS
+        // =====================================
 
         lodTransitionsRef.current +=
 
-            aircraftRenderStats
-                .lodTransitionCount;
+            aircraftRenderStats.lodTransitionCount;
 
 
-        // ACCUMULATE MATRIX UPLOADS
+        matrixUploadedBytesRef.current +=
 
-        matrixUploadBytesRef.current +=
-
-            aircraftRenderStats
-                .matrixUploadBytes;
+            aircraftRenderStats.matrixUploadBytes;
 
 
         matrixFullUploadBytesRef.current +=
 
-            aircraftRenderStats
-                .matrixFullUploadBytes;
+            aircraftRenderStats.matrixFullUploadBytes;
 
 
         // =====================================
-        // CHECK REPORT INTERVAL
+        // ACCUMULATE PREDICTION STATISTICS
         // =====================================
 
-        const elapsedSinceReport =
-
-            currentTime -
-
-            lastReportRef.current;
+        predictionAccumulator.record(
+            predictionRenderStats
+        );
 
 
-        if (
-            elapsedSinceReport <
-            REPORT_INTERVAL_MS
-        ) {
+        // =====================================
+        // CHECK REPORTING INTERVAL
+        // =====================================
+
+        const elapsedMs =
+
+            now -
+
+            lastReportTimeRef.current;
+
+
+        if (elapsedMs < REPORT_INTERVAL_MS) {
 
             return;
 
         }
+
+
+        const elapsedSeconds =
+            elapsedMs / 1000;
 
 
         // =====================================
@@ -189,87 +290,74 @@ export default function PerformanceMonitor({
             frameTimesRef.current;
 
 
-        const sampleCount =
+        const frameCount =
             frameTimes.length;
 
 
-        if (sampleCount === 0) {
+        if (frameCount === 0) {
 
             return;
 
         }
 
 
-        let totalFrameTime = 0;
-
-        let minFrameTime = Infinity;
-
-        let maxFrameTime = 0;
+        let totalFrameTimeMs = 0;
 
 
-        for (const time of frameTimes) {
+        for (let i = 0; i < frameCount; i++) {
 
-            totalFrameTime += time;
-
-
-            minFrameTime = Math.min(
-
-                minFrameTime,
-
-                time
-
-            );
-
-
-            maxFrameTime = Math.max(
-
-                maxFrameTime,
-
-                time
-
-            );
+            totalFrameTimeMs +=
+                frameTimes[i];
 
         }
 
 
-        const averageFrameTime =
+        const averageFrameTimeMs =
 
-            totalFrameTime /
+            totalFrameTimeMs /
 
-            sampleCount;
+            frameCount;
 
 
         const averageFPS =
 
-            1000 /
+            averageFrameTimeMs > 0
 
-            averageFrameTime;
+                ? 1000 / averageFrameTimeMs
+
+                : 0;
 
 
-        // P95 FRAME INTERVAL
-        //
-        // Sort in place because the samples
-        // are cleared after each report.
+        // SORT FRAME TIMES FOR PERCENTILES
 
         frameTimes.sort(
-
             (a, b) => a - b
+        );
+
+
+        const p95Index = Math.max(
+
+            0,
+
+            Math.ceil(frameCount * 0.95) - 1
 
         );
 
 
-        const p95Index =
-
-            Math.ceil(sampleCount * 0.95) - 1;
-
-
-        const p95FrameTime =
-
+        const p95FrameTimeMs =
             frameTimes[p95Index];
 
 
+        const minFrameTimeMs =
+            frameTimes[0];
+
+
+        const maxFrameTimeMs =
+            frameTimes[frameCount - 1];
+
+
         // =====================================
-        // AIRCRAFT RENDER STATISTICS
+        // READ CURRENT RENDER STATISTICS
         // =====================================
 
         const {
@@ -296,6 +384,10 @@ export default function PerformanceMonitor({
 
             lodTrianglesSaved,
 
+            partialMatrixUploadEnabled,
+
+            matrixAllocatedBytes,
+
             lowPolyMatrixUploadBytes,
 
             detailedMatrixUploadBytes,
@@ -305,10 +397,6 @@ export default function PerformanceMonitor({
             matrixFullUploadBytes,
 
             matrixUploadBytesSaved,
-
-            matrixAllocatedBytes,
-
-            partialMatrixUploadEnabled,
 
         } = aircraftRenderStats;
 
@@ -325,53 +413,61 @@ export default function PerformanceMonitor({
 
 
         const cullingEfficiency =
+            percentage(
 
-            fetchedAircraftCount > 0
+                totalVisibilityCulled,
 
-                ? (
+                fetchedAircraftCount
 
-                    totalVisibilityCulled /
-
-                    fetchedAircraftCount
-
-                ) * 100
-
-                : 0;
+            );
 
 
         const renderedPercentage =
+            percentage(
 
-            fetchedAircraftCount > 0
+                renderedAircraftCount,
 
-                ? (
+                fetchedAircraftCount
 
-                    renderedAircraftCount /
+            );
 
-                    fetchedAircraftCount
-
-                ) * 100
-
-                : 0;
-
-
-        // VALIDATE VISIBILITY COUNTERS
 
         const countersValid =
 
             fetchedAircraftCount ===
 
-            renderedAircraftCount +
+                renderedAircraftCount +
 
-            occlusionCulledCount +
+                occlusionCulledCount +
 
-            frustumCulledCount +
+                frustumCulledCount +
 
-            capacityCulledCount;
+                capacityCulledCount;
 
 
         // =====================================
         // LOD STATISTICS
         // =====================================
+
+        const lowPolyPercentage =
+            percentage(
+
+                lowPolyAircraftCount,
+
+                renderedAircraftCount
+
+            );
+
+
+        const detailedPercentage =
+            percentage(
+
+                detailedAircraftCount,
+
+                renderedAircraftCount
+
+            );
+
 
         const lodCountersValid =
 
@@ -379,37 +475,7 @@ export default function PerformanceMonitor({
 
             detailedAircraftCount ===
 
-            renderedAircraftCount;
-
-
-        const lowPolyPercentage =
-
-            renderedAircraftCount > 0
-
-                ? (
-
-                    lowPolyAircraftCount /
-
-                    renderedAircraftCount
-
-                ) * 100
-
-                : 0;
-
-
-        const detailedPercentage =
-
-            renderedAircraftCount > 0
-
-                ? (
-
-                    detailedAircraftCount /
-
-                    renderedAircraftCount
-
-                ) * 100
-
-                : 0;
+                renderedAircraftCount;
 
 
         // =====================================
@@ -417,27 +483,26 @@ export default function PerformanceMonitor({
         // =====================================
 
         const lodTriangleReduction =
+            percentage(
 
-            aircraftTrianglesWithoutLOD > 0
+                lodTrianglesSaved,
 
-                ? (
+                aircraftTrianglesWithoutLOD
 
-                    lodTrianglesSaved /
-
-                    aircraftTrianglesWithoutLOD
-
-                ) * 100
-
-                : 0;
+            );
 
 
         const triangleCountersValid =
 
+            aircraftTriangleCount >= 0 &&
+
+            lodTrianglesSaved >= 0 &&
+
             aircraftTriangleCount +
 
-            lodTrianglesSaved ===
+                lodTrianglesSaved ===
 
-            aircraftTrianglesWithoutLOD;
+                    aircraftTrianglesWithoutLOD;
 
 
         // =====================================
@@ -445,146 +510,118 @@ export default function PerformanceMonitor({
         // =====================================
 
         const matrixUploadReduction =
+            percentage(
 
-            matrixFullUploadBytes > 0
+                matrixUploadBytesSaved,
 
-                ? (
+                matrixFullUploadBytes
 
-                    matrixUploadBytesSaved /
+            );
 
-                    matrixFullUploadBytes
-
-                ) * 100
-
-                : 0;
-
-
-        // EXPECTED MATRIX PAYLOAD
 
         const expectedMatrixUploadBytes =
 
             partialMatrixUploadEnabled
 
                 ? renderedAircraftCount *
-
                     INSTANCE_MATRIX_BYTES
 
                 : matrixFullUploadBytes;
 
 
-        // VALIDATE MATRIX ACCOUNTING
-
         const matrixCountersValid =
 
             lowPolyMatrixUploadBytes +
 
-            detailedMatrixUploadBytes ===
+                detailedMatrixUploadBytes ===
 
-            matrixUploadBytes
-
-            &&
+                    matrixUploadBytes &&
 
             matrixUploadBytes +
 
-            matrixUploadBytesSaved ===
+                matrixUploadBytesSaved ===
 
-            matrixFullUploadBytes
-
-            &&
+                    matrixFullUploadBytes &&
 
             matrixUploadBytes ===
 
-            expectedMatrixUploadBytes
+                expectedMatrixUploadBytes &&
 
-            &&
+            matrixUploadBytes >= 0 &&
 
-            matrixUploadBytes >= 0
-
-            &&
-
-            matrixUploadBytesSaved >= 0
-
-            &&
+            matrixUploadBytesSaved >= 0 &&
 
             matrixFullUploadBytes <=
 
-            matrixAllocatedBytes;
+                matrixAllocatedBytes;
 
 
         // =====================================
-        // INTERVAL MATRIX STATISTICS
+        // MATRIX UPLOAD INTERVAL STATISTICS
         // =====================================
 
-        const intervalUploadBytes =
-
-            matrixUploadBytesRef.current;
+        const intervalUploadedBytes =
+            matrixUploadedBytesRef.current;
 
 
         const intervalFullUploadBytes =
-
             matrixFullUploadBytesRef.current;
 
 
-        const intervalBytesSaved =
+        const intervalSavedBytes =
 
             intervalFullUploadBytes -
 
-            intervalUploadBytes;
+            intervalUploadedBytes;
 
 
-        const intervalSeconds =
+        const matrixUploadedMBInInterval =
+            bytesToMB(
+                intervalUploadedBytes
+            );
 
-            elapsedSinceReport / 1000;
 
+        const matrixSavedMBInInterval =
+            bytesToMB(
+                intervalSavedBytes
+            );
 
-        // ESTIMATED MATRIX TRANSFER RATES
-        //
-        // Decimal MB: 1 MB = 1,000,000 bytes
 
         const estimatedMatrixUploadMBps =
 
-            intervalUploadBytes /
+            matrixUploadedMBInInterval /
 
-            intervalSeconds /
-
-            1_000_000;
+            elapsedSeconds;
 
 
         const estimatedFullUploadMBps =
 
-            intervalFullUploadBytes /
+            bytesToMB(
+                intervalFullUploadBytes
+            ) /
 
-            intervalSeconds /
-
-            1_000_000;
+            elapsedSeconds;
 
 
         const estimatedMatrixSavedMBps =
 
-            intervalBytesSaved /
+            matrixSavedMBInInterval /
 
-            intervalSeconds /
-
-            1_000_000;
+            elapsedSeconds;
 
 
         const intervalUploadReduction =
+            percentage(
 
-            intervalFullUploadBytes > 0
+                intervalSavedBytes,
 
-                ? (
+                intervalFullUploadBytes
 
-                    intervalBytesSaved /
-
-                    intervalFullUploadBytes
-
-                ) * 100
-
-                : 0;
+            );
 
 
         // =====================================
-        // CPU PROFILE REPORT
+        // CPU PROFILING SUMMARY
         // =====================================
 
         const cpuSummary =
@@ -592,13 +629,10 @@ export default function PerformanceMonitor({
             CPU_PROFILING_ENABLED
 
                 ? aircraftCPUProfileAccumulator
-
                     .summarizeAndReset()
 
                 : null;
 
-
-        // CPU SAMPLE COUNTS
 
         const cpuNormalSamples =
 
@@ -615,208 +649,184 @@ export default function PerformanceMonitor({
             cpuSummary?.totalFrames ?? 0;
 
 
-        // =====================================
-        // ORDINARY FRAME CPU TIMINGS
-        // =====================================
-
         const cpuAverageTimeMs =
 
-            cpuSummary?.normalFrames
-
-                .averageTimeMs ?? 0;
+            cpuSummary?.normalFrames.averageTimeMs
+                ?? 0;
 
 
         const cpuP95TimeMs =
 
-            cpuSummary?.normalFrames
-
-                .p95TimeMs ?? 0;
+            cpuSummary?.normalFrames.p95TimeMs
+                ?? 0;
 
 
         const cpuMinTimeMs =
 
-            cpuSummary?.normalFrames
-
-                .minTimeMs ?? 0;
+            cpuSummary?.normalFrames.minTimeMs
+                ?? 0;
 
 
         const cpuMaxTimeMs =
 
-            cpuSummary?.normalFrames
+            cpuSummary?.normalFrames.maxTimeMs
+                ?? 0;
 
-                .maxTimeMs ?? 0;
-
-
-        // =====================================
-        // DETAILED FRAME CPU TIMINGS
-        // =====================================
 
         const cpuDetailedAverageTimeMs =
 
-            cpuSummary?.detailedFrames
-
-                .averageTimeMs ?? 0;
+            cpuSummary?.detailedFrames.averageTimeMs
+                ?? 0;
 
 
         const cpuDetailedP95TimeMs =
 
-            cpuSummary?.detailedFrames
-
-                .p95TimeMs ?? 0;
+            cpuSummary?.detailedFrames.p95TimeMs
+                ?? 0;
 
 
         const cpuDetailedMaxTimeMs =
 
-            cpuSummary?.detailedFrames
+            cpuSummary?.detailedFrames.maxTimeMs
+                ?? 0;
 
-                .maxTimeMs ?? 0;
-
-
-        // =====================================
-        // MEASURED STAGE TIME
-        // =====================================
 
         const cpuAverageMeasuredStageMs =
 
             cpuSummary?.averageMeasuredStageTimeMs
+                ?? 0;
 
-            ?? 0;
-
-
-        // Includes normal processing of aircraft
-        // outside the sampled subset, bookkeeping
-        // and instrumentation overhead.
 
         const cpuAverageUninstrumentedAndOverheadMs =
 
             cpuSummary?.averageUnattributedTimeMs
+                ?? 0;
 
-            ?? 0;
-
-
-        // =====================================
-        // ROTATING AIRCRAFT SAMPLING STATISTICS
-        // =====================================
-
-        const cpuAircraftSamplingPercentage =
-
-            100 /
-
-            CPU_PROFILE_AIRCRAFT_STRIDE;
-
-
-        // Prediction executes once for every
-        // instrumented aircraft in the current
-        // rendering pipeline.
-
-        const sampledAircraftPerFrame =
-
-            cpuSummary?.stages.prediction
-
-                .averageCallsPerFrame ?? 0;
-
-
-        const totalSampledAircraft =
-
-            cpuSummary?.stages.prediction
-
-                .totalCalls ?? 0;
-
-
-        // =====================================
-        // PROFILING OVERHEAD INDICATORS
-        // =====================================
-
-        const detailedToNormalTimeRatio =
-
-            cpuNormalSamples > 0 &&
-
-            cpuDetailedSamples > 0 &&
-
-            cpuAverageTimeMs > 0
-
-                ? cpuDetailedAverageTimeMs /
-
-                    cpuAverageTimeMs
-
-                : null;
-
-
-        const detailedToNormalDifferenceMs =
-
-            cpuNormalSamples > 0 &&
-
-            cpuDetailedSamples > 0
-
-                ? cpuDetailedAverageTimeMs -
-
-                    cpuAverageTimeMs
-
-                : null;
-
-
-        // =====================================
-        // CPU FRAME BUDGET
-        // =====================================
-
-        const cpuFrameBudgetUsage =
-
-            cpuAverageTimeMs /
-
-            TARGET_FRAME_BUDGET_MS *
-
-            100;
-
-
-        const cpuFrameIntervalShare =
-
-            averageFrameTime > 0
-
-                ? (
-
-                    cpuAverageTimeMs /
-
-                    averageFrameTime
-
-                ) * 100
-
-                : 0;
-
-
-        // =====================================
-        // CPU SAMPLE ACCOUNTING
-        // =====================================
 
         const cpuSampleAccountingValid =
 
             cpuProfiledFrames ===
 
-            cpuNormalSamples +
+                cpuNormalSamples +
 
-            cpuDetailedSamples;
+                cpuDetailedSamples;
+
+
+        const cpuFrameBudgetUsage =
+            percentage(
+
+                cpuAverageTimeMs,
+
+                TARGET_FRAME_BUDGET_MS
+
+            );
+
+
+        const cpuFrameIntervalShare =
+            percentage(
+
+                cpuAverageTimeMs,
+
+                averageFrameTimeMs
+
+            );
 
 
         // =====================================
-        // CAMERA STATISTICS
+        // AIRCRAFT PROFILING SAMPLE STATISTICS
         // =====================================
 
-        const cameraDistance =
+        const cpuSampledAircraftPerDetailedFrame =
 
-            camera.position.length();
+            cpuSummary?.stages.prediction
+                .averageCallsPerFrame ?? 0;
+
+
+        const cpuTotalSampledAircraft =
+
+            cpuSummary?.stages.prediction
+                .totalCalls ?? 0;
+
+
+        const hasComparableCPUSamples =
+
+            cpuNormalSamples > 0 &&
+
+            cpuDetailedSamples > 0;
+
+
+        const cpuDetailedToNormalTimeRatio =
+
+            hasComparableCPUSamples &&
+            cpuAverageTimeMs > 0
+
+                ? cpuDetailedAverageTimeMs /
+                    cpuAverageTimeMs
+
+                : null;
+
+
+        const cpuDetailedToNormalDifferenceMs =
+
+            hasComparableCPUSamples
+
+                ? cpuDetailedAverageTimeMs -
+                    cpuAverageTimeMs
+
+                : null;
 
 
         // =====================================
-        // WEBGL STATISTICS
+        // ADAPTIVE PREDICTION SUMMARY
+        // =====================================
+
+        const predictionSummary =
+            predictionAccumulator.summarizeAndReset(
+                elapsedSeconds
+            );
+
+
+        const predictionFrameCountersValid =
+            validatePredictionFrame(
+                predictionRenderStats
+            );
+
+
+        const predictionIntervalCountersValid =
+            predictionSummary.countersValid;
+
+
+        const predictionSampleAccountingValid =
+
+            predictionSummary.frames ===
+
+                frameCount;
+
+
+        // CROSS-CHECK PREDICTION AND RENDERING
+
+        const predictionPopulationValid =
+
+            predictionRenderStats
+                .processedAircraftCount ===
+
+                    fetchedAircraftCount;
+
+
+        // =====================================
+        // THREE.JS RENDERER STATISTICS
         // =====================================
 
         const renderInfo =
-
             gl.info.render;
 
 
         const memoryInfo =
-
             gl.info.memory;
+
+
+        const cameraDistance =
+            camera.position.length();
 
 
         // =====================================
@@ -825,23 +835,19 @@ export default function PerformanceMonitor({
 
         console.groupCollapsed(
 
-            `[Performance] ${
-                averageFPS.toFixed(1)
-            } FPS` +
+            `[Performance] ` +
 
-            (
+            `${averageFPS.toFixed(1)} FPS | ` +
 
-                CPU_PROFILING_ENABLED &&
+            `Aircraft CPU: ${
 
                 cpuNormalSamples > 0
 
-                    ? ` | Aircraft CPU: ${
-                        cpuAverageTimeMs.toFixed(2)
-                    } ms`
+                    ? `${cpuAverageTimeMs.toFixed(2)} ms`
 
-                    : ""
+                    : "N/A"
 
-            )
+            }`
 
         );
 
@@ -849,14 +855,11 @@ export default function PerformanceMonitor({
         console.table({
 
 
-            // AIRCRAFT DATA
+            // AIRCRAFT POPULATION
 
             aircraftCount,
 
             fetchedAircraftCount,
-
-
-            // VISIBILITY CULLING
 
             occlusionCulledCount,
 
@@ -869,40 +872,43 @@ export default function PerformanceMonitor({
             totalVisibilityCulled,
 
             cullingEfficiency:
-
-                `${cullingEfficiency.toFixed(2)}%`,
+                formatPercentage(
+                    cullingEfficiency
+                ),
 
             renderedPercentage:
-
-                `${renderedPercentage.toFixed(2)}%`,
+                formatPercentage(
+                    renderedPercentage
+                ),
 
             countersValid,
 
 
-            // LEVEL OF DETAIL
+            // LOD STATISTICS
 
             lowPolyAircraftCount,
 
             detailedAircraftCount,
 
             lowPolyPercentage:
-
-                `${lowPolyPercentage.toFixed(2)}%`,
+                formatPercentage(
+                    lowPolyPercentage
+                ),
 
             detailedPercentage:
-
-                `${detailedPercentage.toFixed(2)}%`,
+                formatPercentage(
+                    detailedPercentage
+                ),
 
             lodTransitionCount,
 
             lodTransitionsInInterval:
-
                 lodTransitionsRef.current,
 
             lodCountersValid,
 
 
-            // GEOMETRY WORKLOAD
+            // TRIANGLE STATISTICS
 
             aircraftTriangleCount,
 
@@ -911,13 +917,14 @@ export default function PerformanceMonitor({
             lodTrianglesSaved,
 
             lodTriangleReduction:
-
-                `${lodTriangleReduction.toFixed(2)}%`,
+                formatPercentage(
+                    lodTriangleReduction
+                ),
 
             triangleCountersValid,
 
 
-            // MATRIX BUFFER UPLOADS
+            // MATRIX BUFFER STATISTICS
 
             partialMatrixUploadEnabled,
 
@@ -934,79 +941,62 @@ export default function PerformanceMonitor({
             matrixUploadBytesSaved,
 
             matrixUploadReduction:
-
-                `${matrixUploadReduction.toFixed(2)}%`,
+                formatPercentage(
+                    matrixUploadReduction
+                ),
 
             matrixCountersValid,
 
 
-            // INTERVAL MATRIX TRANSFERS
+            // MATRIX INTERVAL STATISTICS
 
             matrixUploadedMBInInterval:
-
-                (
-
-                    intervalUploadBytes /
-
-                    1_000_000
-
-                ).toFixed(2),
-
+                matrixUploadedMBInInterval
+                    .toFixed(2),
 
             matrixSavedMBInInterval:
-
-                (
-
-                    intervalBytesSaved /
-
-                    1_000_000
-
-                ).toFixed(2),
-
+                matrixSavedMBInInterval
+                    .toFixed(2),
 
             estimatedMatrixUploadMBps:
-
-                estimatedMatrixUploadMBps.toFixed(2),
-
+                estimatedMatrixUploadMBps
+                    .toFixed(2),
 
             estimatedFullUploadMBps:
-
-                estimatedFullUploadMBps.toFixed(2),
-
+                estimatedFullUploadMBps
+                    .toFixed(2),
 
             estimatedMatrixSavedMBps:
-
-                estimatedMatrixSavedMBps.toFixed(2),
-
+                estimatedMatrixSavedMBps
+                    .toFixed(2),
 
             intervalUploadReduction:
+                formatPercentage(
+                    intervalUploadReduction
+                ),
 
-                `${intervalUploadReduction.toFixed(2)}%`,
 
-
-            // CPU PROFILING CONFIGURATION
+            // CPU PROFILER CONFIGURATION
 
             cpuProfilingEnabled:
-
                 CPU_PROFILING_ENABLED,
 
-
             cpuProfileSampleInterval:
-
                 CPU_PROFILE_SAMPLE_INTERVAL,
 
-
             cpuAircraftSamplingStride:
-
                 CPU_PROFILE_AIRCRAFT_STRIDE,
 
-
             cpuAircraftSamplingPercentage:
+                formatPercentage(
 
-                `${cpuAircraftSamplingPercentage.toFixed(2)}%`,
+                    100 /
+                    CPU_PROFILE_AIRCRAFT_STRIDE
+
+                ),
 
 
-            // CPU PROFILING SAMPLE COUNTS
+            // CPU PROFILER ACCOUNTING
 
             cpuProfiledFrames,
 
@@ -1014,248 +1004,467 @@ export default function PerformanceMonitor({
 
             cpuDetailedSamples,
 
-
-            cpuSampleAccountingValid:
-
-                CPU_PROFILING_ENABLED
-
-                    ? cpuSampleAccountingValid
-
-                    : "Disabled",
-
-
-            // AIRCRAFT SUBSET STATISTICS
+            cpuSampleAccountingValid,
 
             cpuSampledAircraftPerDetailedFrame:
+                cpuSampledAircraftPerDetailedFrame
+                    .toFixed(1),
 
-                cpuDetailedSamples > 0
-
-                    ? sampledAircraftPerFrame.toFixed(1)
-
-                    : "N/A",
+            cpuTotalSampledAircraft,
 
 
-            cpuTotalSampledAircraft:
-
-                totalSampledAircraft,
-
-
-            // ORDINARY FRAME CPU TIMINGS
+            // ORDINARY CPU FRAME STATISTICS
 
             cpuAverageTimeMs:
-
-                cpuNormalSamples > 0
-
-                    ? cpuAverageTimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuAverageTimeMs.toFixed(3),
 
             cpuP95TimeMs:
-
-                cpuNormalSamples > 0
-
-                    ? cpuP95TimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuP95TimeMs.toFixed(3),
 
             cpuMinTimeMs:
-
-                cpuNormalSamples > 0
-
-                    ? cpuMinTimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuMinTimeMs.toFixed(3),
 
             cpuMaxTimeMs:
-
-                cpuNormalSamples > 0
-
-                    ? cpuMaxTimeMs.toFixed(3)
-
-                    : "N/A",
+                cpuMaxTimeMs.toFixed(3),
 
 
-            // DETAILED FRAME CPU TIMINGS
+            // DETAILED CPU FRAME STATISTICS
 
             cpuDetailedAverageTimeMs:
-
-                cpuDetailedSamples > 0
-
-                    ? cpuDetailedAverageTimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuDetailedAverageTimeMs.toFixed(3),
 
             cpuDetailedP95TimeMs:
-
-                cpuDetailedSamples > 0
-
-                    ? cpuDetailedP95TimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuDetailedP95TimeMs.toFixed(3),
 
             cpuDetailedMaxTimeMs:
-
-                cpuDetailedSamples > 0
-
-                    ? cpuDetailedMaxTimeMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuDetailedMaxTimeMs.toFixed(3),
 
             cpuAverageMeasuredStageMs:
-
-                cpuDetailedSamples > 0
-
-                    ? cpuAverageMeasuredStageMs.toFixed(3)
-
-                    : "N/A",
-
+                cpuAverageMeasuredStageMs
+                    .toFixed(3),
 
             cpuAverageUninstrumentedAndOverheadMs:
-
-                cpuDetailedSamples > 0
-
-                    ? cpuAverageUninstrumentedAndOverheadMs
-                        .toFixed(3)
-
-                    : "N/A",
+                cpuAverageUninstrumentedAndOverheadMs
+                    .toFixed(3),
 
 
-            // PROFILING OVERHEAD INDICATORS
+            // CPU PROFILING OVERHEAD
 
             cpuDetailedToNormalTimeRatio:
 
-                detailedToNormalTimeRatio !== null
+                cpuDetailedToNormalTimeRatio !== null
 
-                    ? detailedToNormalTimeRatio.toFixed(3)
+                    ? cpuDetailedToNormalTimeRatio
+                        .toFixed(3)
 
                     : "N/A",
 
 
             cpuDetailedToNormalDifferenceMs:
 
-                detailedToNormalDifferenceMs !== null
+                cpuDetailedToNormalDifferenceMs !== null
 
-                    ? detailedToNormalDifferenceMs.toFixed(3)
+                    ? cpuDetailedToNormalDifferenceMs
+                        .toFixed(3)
 
                     : "N/A",
 
 
-            // CPU FRAME BUDGET
+            // CPU BUDGET
 
             targetFPS:
-
                 TARGET_FPS,
 
-
             targetFrameBudgetMs:
-
-                TARGET_FRAME_BUDGET_MS.toFixed(3),
-
+                TARGET_FRAME_BUDGET_MS
+                    .toFixed(3),
 
             cpuFrameBudgetUsage:
-
-                cpuNormalSamples > 0
-
-                    ? `${cpuFrameBudgetUsage.toFixed(2)}%`
-
-                    : "N/A",
-
+                formatPercentage(
+                    cpuFrameBudgetUsage
+                ),
 
             cpuFrameIntervalShare:
-
-                cpuNormalSamples > 0
-
-                    ? `${cpuFrameIntervalShare.toFixed(2)}%`
-
-                    : "N/A",
+                formatPercentage(
+                    cpuFrameIntervalShare
+                ),
 
 
-            // CAMERA STATISTICS
+            // ADAPTIVE PREDICTION SUMMARY
+
+            adaptivePredictionEnabled:
+
+                predictionRenderStats
+                    .adaptivePredictionEnabled,
+
+            simulationTier:
+
+                predictionRenderStats
+                    .simulationTier ?? "disabled",
+
+            simulationFrequencyHz:
+
+                predictionRenderStats
+                    .simulationFrequencyHz,
+
+            predictionCacheHitPercentage:
+
+                formatPercentage(
+
+                    predictionSummary
+                        .cacheHitPercentage
+
+                ),
+
+            exactPredictionReduction:
+
+                formatPercentage(
+
+                    predictionSummary
+                        .exactPredictionReductionPercentage
+
+                ),
+
+            predictionFrameCountersValid,
+
+            predictionIntervalCountersValid,
+
+            predictionSampleAccountingValid,
+
+            predictionPopulationValid,
+
+
+            // CAMERA AND FRAME TIMING
 
             cameraDistance:
-
                 cameraDistance.toFixed(3),
 
-
-            // FRAME PERFORMANCE
-
             samples:
-
-                sampleCount,
-
+                frameCount,
 
             averageFPS:
-
                 averageFPS.toFixed(2),
 
-
             averageFrameTimeMs:
-
-                averageFrameTime.toFixed(2),
-
+                averageFrameTimeMs.toFixed(2),
 
             p95FrameTimeMs:
-
-                p95FrameTime.toFixed(2),
-
+                p95FrameTimeMs.toFixed(2),
 
             minFrameTimeMs:
-
-                minFrameTime.toFixed(2),
-
+                minFrameTimeMs.toFixed(2),
 
             maxFrameTimeMs:
+                maxFrameTimeMs.toFixed(2),
 
-                maxFrameTime.toFixed(2),
 
-
-            // WEBGL RENDER STATISTICS
+            // THREE.JS RENDERER STATISTICS
 
             drawCalls:
-
                 renderInfo.calls,
 
-
             triangles:
-
                 renderInfo.triangles,
 
-
             points:
-
                 renderInfo.points,
 
-
             lines:
-
                 renderInfo.lines,
 
-
-            // WEBGL RESOURCE COUNTS
-
             geometries:
-
                 memoryInfo.geometries,
 
-
             textures:
-
                 memoryInfo.textures,
 
-
-            // DISPLAY CONFIGURATION
-
             devicePixelRatio:
-
                 gl.getPixelRatio(),
 
         });
+
+
+        // =====================================
+        // ADAPTIVE PREDICTION DETAILED REPORT
+        // =====================================
+
+        console.groupCollapsed(
+
+            `[Prediction] ` +
+
+            `${predictionRenderStats.simulationFrequencyHz} Hz | ` +
+
+            `${predictionSummary.cacheHitPercentage.toFixed(2)}% cache hits | ` +
+
+            `${predictionSummary.exactPredictionReductionPercentage.toFixed(2)}% reduction`
+
+        );
+
+
+        console.table({
+
+
+            // ACTIVE SIMULATION CONFIGURATION
+
+            adaptivePredictionEnabled:
+
+                predictionRenderStats
+                    .adaptivePredictionEnabled,
+
+            simulationTier:
+
+                predictionRenderStats
+                    .simulationTier ?? "disabled",
+
+            simulationFrequencyHz:
+
+                predictionRenderStats
+                    .simulationFrequencyHz,
+
+            simulationIntervalMs:
+
+                predictionRenderStats
+                    .simulationIntervalMs
+                    .toFixed(3),
+
+
+            // CURRENT FRAME WORKLOAD
+
+            processedAircraftCount:
+
+                predictionRenderStats
+                    .processedAircraftCount,
+
+            predictionCacheSize:
+
+                predictionRenderStats
+                    .predictionCacheSize,
+
+            predictionRefreshCount:
+
+                predictionRenderStats
+                    .predictionRefreshCount,
+
+            predictionReuseCount:
+
+                predictionRenderStats
+                    .predictionReuseCount,
+
+            exactPredictionCount:
+
+                predictionRenderStats
+                    .exactPredictionCount,
+
+            interpolationCount:
+
+                predictionRenderStats
+                    .interpolationCount,
+
+
+            // CURRENT FRAME VALIDATION
+
+            predictionFrameCountersValid,
+
+            predictionPopulationValid,
+
+
+            // REPORTING INTERVAL
+
+            reportingIntervalSeconds:
+                elapsedSeconds.toFixed(3),
+
+            predictionSampleFrames:
+                predictionSummary.frames,
+
+
+            // INTERVAL TOTALS
+
+            totalProcessedAircraft:
+
+                predictionSummary
+                    .totalProcessedAircraft,
+
+            totalPredictionRefreshes:
+
+                predictionSummary
+                    .totalRefreshes,
+
+            totalPredictionReuses:
+
+                predictionSummary
+                    .totalReuses,
+
+            totalExactPredictions:
+
+                predictionSummary
+                    .totalExactPredictions,
+
+            totalInterpolations:
+
+                predictionSummary
+                    .totalInterpolations,
+
+            exactPredictionsAvoided:
+
+                predictionSummary
+                    .exactPredictionsAvoided,
+
+
+            // AVERAGE WORKLOAD
+
+            averageProcessedAircraftPerFrame:
+
+                predictionSummary
+                    .averageProcessedAircraftPerFrame
+                    .toFixed(2),
+
+            averageRefreshesPerFrame:
+
+                predictionSummary
+                    .averageRefreshesPerFrame
+                    .toFixed(2),
+
+            averageExactPredictionsPerFrame:
+
+                predictionSummary
+                    .averageExactPredictionsPerFrame
+                    .toFixed(2),
+
+
+            // PEAK WORKLOAD
+
+            peakRefreshesPerFrame:
+
+                predictionSummary
+                    .peakRefreshesPerFrame,
+
+            peakExactPredictionsPerFrame:
+
+                predictionSummary
+                    .peakExactPredictionsPerFrame,
+
+
+            // CACHE EFFICIENCY
+
+            cacheHitPercentage:
+
+                formatPercentage(
+
+                    predictionSummary
+                        .cacheHitPercentage
+
+                ),
+
+            exactPredictionReduction:
+
+                formatPercentage(
+
+                    predictionSummary
+                        .exactPredictionReductionPercentage
+
+                ),
+
+
+            // PREDICTION RATES
+
+            exactPredictionsPerSecond:
+
+                predictionSummary
+                    .exactPredictionsPerSecond
+                    .toFixed(2),
+
+            baselinePredictionsPerSecond:
+
+                predictionSummary
+                    .baselinePredictionsPerSecond
+                    .toFixed(2),
+
+
+            // INTERVAL VALIDATION
+
+            invalidPredictionFrames:
+
+                predictionSummary
+                    .invalidFrames,
+
+            predictionIntervalCountersValid,
+
+            predictionSampleAccountingValid,
+
+        });
+
+
+        // =====================================
+        // PREDICTION REFRESH REASON BREAKDOWN
+        // =====================================
+
+        console.table(
+
+            Object.entries(
+
+                predictionSummary.refreshReasons
+
+            ).map(([reason, count]) => ({
+
+                reason,
+
+                count,
+
+                percentage:
+
+                    formatPercentage(
+
+                        percentage(
+
+                            count,
+
+                            predictionSummary.totalRefreshes
+
+                        )
+
+                    ),
+
+            }))
+
+        );
+
+
+        // PREDICTION VALIDATION WARNINGS
+
+        if (
+
+            !predictionFrameCountersValid ||
+
+            !predictionIntervalCountersValid ||
+
+            !predictionSampleAccountingValid ||
+
+            !predictionPopulationValid
+
+        ) {
+
+            console.warn(
+
+                "[Prediction] Prediction statistics accounting failed.",
+
+                {
+
+                    predictionFrameCountersValid,
+
+                    predictionIntervalCountersValid,
+
+                    predictionSampleAccountingValid,
+
+                    predictionPopulationValid,
+
+                }
+
+            );
+
+        }
+
+
+        console.groupEnd();
 
 
         // =====================================
@@ -1263,12 +1472,15 @@ export default function PerformanceMonitor({
         // =====================================
 
         if (
+
             cpuSummary &&
+
             cpuDetailedSamples > 0
+
         ) {
 
 
-            // BUILD SAMPLED AND ESTIMATED ROWS
+            // BUILD STAGE MEASUREMENT ROWS
 
             const stageRows =
 
@@ -1276,33 +1488,21 @@ export default function PerformanceMonitor({
                     (stage) => {
 
 
-                        const summary =
-
+                        const stageSummary =
                             cpuSummary.stages[stage];
 
 
-                        const frameLevel =
+                        const sampledAverageTimeMs =
+                            stageSummary
+                                .averageTimePerFrameMs;
 
-                            isFrameLevelProfileStage(
-
-                                stage
-
-                            );
-
-
-                        // Frame-level stages are
-                        // already measured completely.
-                        //
-                        // Aircraft-level stages require
-                        // extrapolation.
 
                         const estimatedFullTimeMs =
-
                             estimateFullStageTimeMs(
 
                                 stage,
 
-                                summary.averageTimePerFrameMs,
+                                sampledAverageTimeMs,
 
                                 CPU_PROFILE_AIRCRAFT_STRIDE
 
@@ -1313,11 +1513,47 @@ export default function PerformanceMonitor({
 
                             stage,
 
-                            frameLevel,
+                            samplingMode:
 
-                            ...summary,
+                                isFrameLevelProfileStage(
+                                    stage
+                                )
+
+                                    ? "Full"
+
+                                    : "Subset",
+
+                            sampledAverageTimeMs,
 
                             estimatedFullTimeMs,
+
+                            sampledAverageCalls:
+
+                                stageSummary
+                                    .averageCallsPerFrame,
+
+                            sampledTimePerCallUs:
+
+                                stageSummary.totalCalls > 0
+
+                                    ? stageSummary
+                                        .averageTimePerCallMs *
+                                        1000
+
+                                    : null,
+
+                            totalSampledTimeMs:
+
+                                stageSummary.totalTimeMs,
+
+                            totalSampledCalls:
+
+                                stageSummary.totalCalls,
+
+                            sampledStageShare:
+
+                                stageSummary
+                                    .percentageOfStageTime,
 
                         };
 
@@ -1325,247 +1561,189 @@ export default function PerformanceMonitor({
                 );
 
 
-            // ESTIMATED TOTAL STAGE TIME
+            // CALCULATE EXTRAPOLATED STAGE TOTAL
 
-            const estimatedTotalStageTimeMs =
+            const estimatedFullStageTimeMs =
 
                 stageRows.reduce(
 
-                    (total, row) =>
+                    (total, stage) =>
 
                         total +
-
-                        row.estimatedFullTimeMs,
+                        stage.estimatedFullTimeMs,
 
                     0
 
                 );
 
 
-            // SORT BY ESTIMATED STAGE COST
+            // SORT LARGEST ESTIMATED STAGES FIRST
 
             stageRows.sort(
 
                 (a, b) =>
 
                     b.estimatedFullTimeMs -
-
                     a.estimatedFullTimeMs
 
             );
 
 
-            // OPEN DETAILED CPU REPORT
-
             console.groupCollapsed(
 
-                `[CPU Stages] ${
-                    cpuDetailedSamples
-                } detailed samples | ` +
+                `[CPU Stages] ` +
 
-                `1 in ${
-                    CPU_PROFILE_AIRCRAFT_STRIDE
-                } aircraft`
+                `${cpuDetailedSamples} detailed samples | ` +
+
+                `1 in ${CPU_PROFILE_AIRCRAFT_STRIDE} aircraft`
 
             );
 
 
-            // =================================
-            // INDIVIDUAL CPU STAGE STATISTICS
-            // =================================
+            // DETAILED STAGE TABLE
 
             console.table(
 
-                stageRows.map(
-                    (row) => {
+                stageRows.map((stage) => ({
 
 
-                        const estimatedStageShare =
+                    stage:
+                        stage.stage,
 
-                            estimatedTotalStageTimeMs > 0
+                    samplingMode:
+                        stage.samplingMode,
 
-                                ? (
+                    sampledAverageTimeMs:
 
-                                    row.estimatedFullTimeMs /
+                        stage.sampledAverageTimeMs
+                            .toFixed(3),
 
-                                    estimatedTotalStageTimeMs
+                    estimatedFullTimeMs:
 
-                                ) * 100
+                        stage.estimatedFullTimeMs
+                            .toFixed(3),
 
-                                : 0;
+                    sampledAverageCalls:
 
+                        stage.sampledAverageCalls
+                            .toFixed(1),
 
-                        return {
+                    sampledTimePerCallUs:
 
+                        stage.sampledTimePerCallUs !== null
 
-                            stage:
+                            ? stage.sampledTimePerCallUs
+                                .toFixed(3)
 
-                                row.stage,
+                            : "N/A",
 
+                    totalSampledTimeMs:
 
-                            samplingMode:
+                        stage.totalSampledTimeMs
+                            .toFixed(3),
 
-                                row.frameLevel
+                    totalSampledCalls:
 
-                                    ? "Full"
+                        stage.totalSampledCalls,
 
-                                    : "Subset",
+                    sampledStageShare:
 
+                        formatPercentage(
+                            stage.sampledStageShare
+                        ),
 
-                            sampledAverageTimeMs:
+                    estimatedStageShare:
 
-                                row.averageTimePerFrameMs
+                        formatPercentage(
 
-                                    .toFixed(3),
+                            percentage(
 
+                                stage.estimatedFullTimeMs,
 
-                            estimatedFullTimeMs:
+                                estimatedFullStageTimeMs
 
-                                row.estimatedFullTimeMs
+                            )
 
-                                    .toFixed(3),
+                        ),
 
-
-                            sampledAverageCalls:
-
-                                row.averageCallsPerFrame
-
-                                    .toFixed(1),
-
-
-                            sampledTimePerCallUs:
-
-                                row.totalCalls > 0
-
-                                    ? (
-
-                                        row.averageTimePerCallMs *
-
-                                        1000
-
-                                    ).toFixed(3)
-
-                                    : "N/A",
-
-
-                            totalSampledTimeMs:
-
-                                row.totalTimeMs
-
-                                    .toFixed(3),
-
-
-                            totalSampledCalls:
-
-                                row.totalCalls,
-
-
-                            sampledStageShare:
-
-                                `${
-                                    row.percentageOfStageTime
-                                        .toFixed(2)
-                                }%`,
-
-
-                            estimatedStageShare:
-
-                                `${
-                                    estimatedStageShare
-                                        .toFixed(2)
-                                }%`,
-
-                        };
-
-                    }
-                )
+                }))
 
             );
 
 
-            // =================================
-            // DETAILED PROFILE SUMMARY
-            // =================================
+            // CPU PROFILING SUMMARY
 
             console.table({
 
-
                 detailedSamples:
-
                     cpuDetailedSamples,
 
-
                 aircraftSamplingStride:
-
                     CPU_PROFILE_AIRCRAFT_STRIDE,
-
 
                 configuredSamplingPercentage:
 
-                    `${cpuAircraftSamplingPercentage.toFixed(2)}%`,
+                    formatPercentage(
 
+                        100 /
+                        CPU_PROFILE_AIRCRAFT_STRIDE
+
+                    ),
 
                 sampledAircraftPerFrame:
 
-                    sampledAircraftPerFrame.toFixed(1),
+                    cpuSampledAircraftPerDetailedFrame
+                        .toFixed(1),
 
-
-                totalSampledAircraft,
-
+                totalSampledAircraft:
+                    cpuTotalSampledAircraft,
 
                 averageNormalCPUTimeMs:
 
-                    cpuNormalSamples > 0
-
-                        ? cpuAverageTimeMs.toFixed(3)
-
-                        : "N/A",
-
+                    cpuAverageTimeMs.toFixed(3),
 
                 averageDetailedCPUTimeMs:
 
-                    cpuDetailedAverageTimeMs.toFixed(3),
-
+                    cpuDetailedAverageTimeMs
+                        .toFixed(3),
 
                 averageMeasuredStageTimeMs:
 
-                    cpuAverageMeasuredStageMs.toFixed(3),
-
+                    cpuAverageMeasuredStageMs
+                        .toFixed(3),
 
                 estimatedFullStageTimeMs:
 
-                    estimatedTotalStageTimeMs.toFixed(3),
-
+                    estimatedFullStageTimeMs
+                        .toFixed(3),
 
                 averageUninstrumentedAndOverheadMs:
 
                     cpuAverageUninstrumentedAndOverheadMs
                         .toFixed(3),
 
-
                 detailedToNormalTimeRatio:
 
-                    detailedToNormalTimeRatio !== null
+                    cpuDetailedToNormalTimeRatio !== null
 
-                        ? detailedToNormalTimeRatio.toFixed(3)
+                        ? cpuDetailedToNormalTimeRatio
+                            .toFixed(3)
 
                         : "N/A",
 
-
                 detailedToNormalDifferenceMs:
 
-                    detailedToNormalDifferenceMs !== null
+                    cpuDetailedToNormalDifferenceMs !== null
 
-                        ? detailedToNormalDifferenceMs.toFixed(3)
+                        ? cpuDetailedToNormalDifferenceMs
+                            .toFixed(3)
 
                         : "N/A",
 
             });
 
 
-            // =================================
-            // PROFILING LIMITATIONS
-            // =================================
+            // EXTRAPOLATION WARNING
 
             console.info(
 
@@ -1580,20 +1758,39 @@ export default function PerformanceMonitor({
             );
 
 
-            // Warn when the number of detailed
-            // frame samples is relatively small.
+            // ADAPTIVE PREDICTION STAGE WARNING
 
-            if (cpuDetailedSamples < 10) {
+            if (
+                predictionRenderStats
+                    .adaptivePredictionEnabled
+            ) {
 
                 console.info(
 
-                    "[CPU Profiler] Limited detailed " +
+                    "[CPU Profiler] Adaptive prediction " +
 
-                    "sample count. Compare multiple " +
+                    "includes geographic conversion during " +
 
-                    "reporting intervals before " +
+                    "endpoint refreshes. The standalone " +
 
-                    "drawing conclusions."
+                    "geographicConversion stage is inactive."
+
+                );
+
+            }
+
+
+            // SAMPLE COUNT WARNING
+
+            if (cpuDetailedSamples < 10) {
+
+                console.warn(
+
+                    "[CPU Profiler] Limited detailed sample " +
+
+                    "count. Compare multiple reporting " +
+
+                    "intervals before drawing conclusions."
 
                 );
 
@@ -1602,120 +1799,103 @@ export default function PerformanceMonitor({
 
             console.groupEnd();
 
-
-        } else if (CPU_PROFILING_ENABLED) {
-
-
-            console.info(
-
-                "[CPU Profiler] No detailed samples " +
-
-                "collected during this interval."
-
-            );
-
         }
 
 
         // =====================================
-        // VALIDATE VISIBILITY COUNTERS
-        // =====================================
-
-        if (!countersValid) {
-
-            console.warn(
-
-                "[Performance] Visibility counter mismatch"
-
-            );
-
-        }
-
-
-        // =====================================
-        // VALIDATE LOD COUNTERS
-        // =====================================
-
-        if (!lodCountersValid) {
-
-            console.warn(
-
-                "[Performance] LOD counter mismatch"
-
-            );
-
-        }
-
-
-        // =====================================
-        // VALIDATE TRIANGLE COUNTERS
-        // =====================================
-
-        if (!triangleCountersValid) {
-
-            console.warn(
-
-                "[Performance] Triangle counter mismatch"
-
-            );
-
-        }
-
-
-        // =====================================
-        // VALIDATE MATRIX COUNTERS
-        // =====================================
-
-        if (!matrixCountersValid) {
-
-            console.warn(
-
-                "[Performance] Matrix buffer counter mismatch"
-
-            );
-
-        }
-
-
-        // =====================================
-        // VALIDATE CPU SAMPLE ACCOUNTING
+        // GENERAL ACCOUNTING VALIDATION
         // =====================================
 
         if (
-            CPU_PROFILING_ENABLED &&
+
+            !countersValid ||
+
+            !lodCountersValid ||
+
+            !triangleCountersValid ||
+
+            !matrixCountersValid ||
+
             !cpuSampleAccountingValid
+
         ) {
 
             console.warn(
 
-                "[Performance] CPU sample accounting mismatch"
+                "[Performance] Render statistics accounting failed.",
+
+                {
+
+                    countersValid,
+
+                    lodCountersValid,
+
+                    triangleCountersValid,
+
+                    matrixCountersValid,
+
+                    cpuSampleAccountingValid,
+
+                }
 
             );
 
         }
 
 
-        // CLOSE MAIN PERFORMANCE REPORT
+        // CHECK CPU AND FRAME SAMPLE ALIGNMENT
+
+        if (
+
+            CPU_PROFILING_ENABLED &&
+
+            cpuProfiledFrames !== frameCount
+
+        ) {
+
+            console.warn(
+
+                "[CPU Profiler] Profiled frame count " +
+
+                "differs from frame timing sample count.",
+
+                {
+
+                    cpuProfiledFrames,
+
+                    frameCount,
+
+                }
+
+            );
+
+        }
+
+
+        // CLOSE MAIN PERFORMANCE GROUP
 
         console.groupEnd();
 
 
         // =====================================
-        // RESET REPORTING STATE
+        // RESET REPORTING INTERVAL
         // =====================================
 
         frameTimesRef.current.length = 0;
 
         lodTransitionsRef.current = 0;
 
-        matrixUploadBytesRef.current = 0;
+        matrixUploadedBytesRef.current = 0;
 
         matrixFullUploadBytesRef.current = 0;
 
-        lastReportRef.current = currentTime;
+        lastReportTimeRef.current = now;
 
-    });
 
+    }, PERFORMANCE_MONITOR_PRIORITY);
+
+
+    // NO VISUAL OUTPUT
 
     return null;
 

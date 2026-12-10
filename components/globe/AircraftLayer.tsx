@@ -9,6 +9,9 @@ import {
 
 import { useFrame } from "@react-three/fiber";
 
+import type { ThreeEvent } from "@react-three/fiber";
+import type { RefObject } from "react";
+
 import {
     BufferGeometry,
     InstancedMesh,
@@ -17,6 +20,7 @@ import {
     MathUtils,
     PerspectiveCamera,
     Vector3,
+    Color,
 } from "three";
 
 import type { Flight } from "@/lib/flight";
@@ -35,8 +39,32 @@ import {
 } from "@/lib/orientation";
 
 import {
+    createCartesianOrientationContext,
+    writeCartesianAircraftQuaternion,
+} from "@/lib/cartesian-orientation";
+
+import {
     writeReconciledPosition,
 } from "@/lib/flight-reconciliation";
+
+import {
+    AircraftPredictionCache,
+} from "@/lib/aircraft-prediction-cache";
+
+import {
+    createAircraftPredictionContext,
+    writeAdaptiveAircraftPosition,
+} from "@/lib/aircraft-prediction";
+
+import {
+    selectSimulationPolicy,
+} from "@/lib/prediction-scheduler";
+
+import {
+    predictionRenderStats,
+    resetPredictionRefreshCounters,
+    recordPredictionRefreshReason,
+} from "@/lib/prediction-render-stats";
 
 import {
     useAircraftGeometry,
@@ -89,7 +117,9 @@ import {
 } from "@/lib/render-config";
 
 
+// =============================================
 // CONFIGURATION
+// =============================================
 
 const CONFIG = RENDER_CONFIG.aircraft;
 
@@ -106,17 +136,38 @@ const ENABLE_AIRCRAFT_LOD = true;
 
 const ENABLE_PARTIAL_MATRIX_UPLOAD = true;
 
+const ENABLE_ADAPTIVE_PREDICTION = true;
 
+
+// FRAME EXECUTION PRIORITY
+
+const AIRCRAFT_FRAME_PRIORITY = -0.1;
+
+
+// =============================================
 // INTERFACES
+// =============================================
+
+export interface AircraftTrackingPosition {
+    icao24: string | null;
+    position: Vector3;
+}
 
 interface AircraftLayerProps {
+    trackingPositionRef: RefObject<AircraftTrackingPosition>;
 
     flights: Flight[];
+
+    selectedAircraftId: string | null;
+
+    onAircraftSelect: (flight: Flight) => void;
 
 }
 
 
+// =============================================
 // GEOMETRY UTILITIES
+// =============================================
 
 function getGeometryBoundingRadius(
     geometry: BufferGeometry
@@ -124,15 +175,18 @@ function getGeometryBoundingRadius(
 
     geometry.computeBoundingSphere();
 
-    const sphere =
-        geometry.boundingSphere;
+    const sphere = geometry.boundingSphere;
 
     if (!sphere) {
+
         return 1;
+
     }
 
-    return sphere.radius +
-        sphere.center.length();
+    return (
+        sphere.radius +
+        sphere.center.length()
+    );
 
 }
 
@@ -154,14 +208,25 @@ function getGeometryTriangleCount(
 }
 
 
+// =============================================
 // AIRCRAFT LAYER
+// =============================================
 
 export default function AircraftLayer({
+
     flights,
+
+    selectedAircraftId,
+
+    onAircraftSelect,
+    trackingPositionRef,
+
 }: AircraftLayerProps) {
 
 
+    // =========================================
     // INSTANCED MESH REFERENCES
+    // =========================================
 
     const detailedMeshRef =
         useRef<InstancedMesh>(null);
@@ -170,7 +235,93 @@ export default function AircraftLayer({
         useRef<InstancedMesh>(null);
 
 
-    // AIRCRAFT GEOMETRIES
+    // =========================================
+    // AIRCRAFT INSTANCE MAPPINGS
+    // =========================================
+
+    const detailedAircraftMapping =
+        useRef<Flight[]>([]);
+
+    const lowPolyAircraftMapping =
+        useRef<Flight[]>([]);
+
+
+    // =========================================
+    // AIRCRAFT COLOURS
+    // =========================================
+
+    const normalColor = useMemo(
+
+        () => new Color(CONFIG.color),
+
+        []
+
+    );
+
+    const selectedColor = useMemo(
+
+        () => new Color(CONFIG.selectedColor),
+
+        []
+
+    );
+
+
+    // =========================================
+    // AIRCRAFT CLICK HANDLER
+    // =========================================
+
+    function handleAircraftClick(
+
+        event: ThreeEvent<MouseEvent>,
+
+        mapping: Flight[]
+
+    ) {
+
+        // Ignore camera dragging.
+
+        if (event.delta > 5) {
+
+            return;
+
+        }
+
+
+        const instanceId = event.instanceId;
+
+
+        if (instanceId === undefined) {
+
+            return;
+
+        }
+
+
+        const flight = mapping[instanceId];
+
+
+        if (!flight) {
+
+            return;
+
+        }
+
+
+        // Prevent selection of aircraft
+        // positioned behind the clicked aircraft.
+
+        event.stopPropagation();
+
+
+        onAircraftSelect(flight);
+
+    }
+
+
+    // =========================================
+    // GEOMETRIES
+    // =========================================
 
     const detailedGeometry =
         useAircraftGeometry();
@@ -201,7 +352,27 @@ export default function AircraftLayer({
     );
 
 
-    // REUSABLE TRANSFORMATION OBJECT
+    // ADAPTIVE PREDICTION CACHE
+
+    const predictionCache = useMemo(
+
+        () => new AircraftPredictionCache(),
+
+        []
+
+    );
+
+
+    const predictionContext = useMemo(
+
+        () => createAircraftPredictionContext(),
+
+        []
+
+    );
+
+
+    // REUSABLE RENDER OBJECTS
 
     const dummy = useMemo(
 
@@ -212,7 +383,7 @@ export default function AircraftLayer({
     );
 
 
-    // REUSABLE PREDICTED POSITION
+    // ORIGINAL PREDICTION FALLBACK
 
     const predictedPosition =
         useMemo<PredictedPosition>(
@@ -232,8 +403,6 @@ export default function AircraftLayer({
         );
 
 
-    // REUSABLE CAMERA SPACE POSITION
-
     const cameraSpacePosition = useMemo(
 
         () => new Vector3(),
@@ -243,7 +412,7 @@ export default function AircraftLayer({
     );
 
 
-    // REUSABLE FRUSTUM CONTEXT
+    // FRUSTUM CONTEXT
 
     const frustumContext = useMemo(
 
@@ -254,11 +423,22 @@ export default function AircraftLayer({
     );
 
 
-    // REUSABLE ORIENTATION CONTEXT
+    // GEOGRAPHIC ORIENTATION CONTEXT
 
     const orientationContext = useMemo(
 
         () => createAircraftOrientationContext(),
+
+        []
+
+    );
+
+
+    // CARTESIAN ORIENTATION CONTEXT
+
+    const cartesianOrientationContext = useMemo(
+
+        () => createCartesianOrientationContext(),
 
         []
 
@@ -313,29 +493,92 @@ export default function AircraftLayer({
     );
 
 
+    // =========================================
     // CONFIGURE INSTANCE BUFFER USAGE
+    // =========================================
 
     useLayoutEffect(() => {
 
-        detailedMeshRef.current
-            ?.instanceMatrix.setUsage(
+        const detailedMesh =
+            detailedMeshRef.current;
+
+        const lowPolyMesh =
+            lowPolyMeshRef.current;
+
+
+        if (detailedMesh) {
+
+            detailedMesh.instanceMatrix.setUsage(
                 DynamicDrawUsage
             );
 
-        lowPolyMeshRef.current
-            ?.instanceMatrix.setUsage(
+            // Initialize the instance colour buffer.
+
+            detailedMesh.setColorAt(
+                0,
+                normalColor
+            );
+
+            detailedMesh.instanceColor?.setUsage(
                 DynamicDrawUsage
             );
 
-    }, [detailedGeometry, lowPolyGeometry]);
+            if (detailedMesh.instanceColor) {
+
+                detailedMesh.instanceColor.needsUpdate =
+                    true;
+
+            }
+
+        }
 
 
-    // CLEAN UP REMOVED AIRCRAFT LOD STATE
+        if (lowPolyMesh) {
+
+            lowPolyMesh.instanceMatrix.setUsage(
+                DynamicDrawUsage
+            );
+
+            lowPolyMesh.setColorAt(
+                0,
+                normalColor
+            );
+
+            lowPolyMesh.instanceColor?.setUsage(
+                DynamicDrawUsage
+            );
+
+            if (lowPolyMesh.instanceColor) {
+
+                lowPolyMesh.instanceColor.needsUpdate =
+                    true;
+
+            }
+
+        }
+
+    }, [
+
+        detailedGeometry,
+
+        lowPolyGeometry,
+
+        normalColor,
+
+    ]);
+
+
+    // =========================================
+    // CLEAN UP INACTIVE AIRCRAFT STATE
+    // =========================================
 
     useLayoutEffect(() => {
 
         const aircraftMap =
             aircraftMapRef.current;
+
+
+        // REMOVE INACTIVE LOD ENTRIES
 
         for (const icao24 of lodState.keys()) {
 
@@ -347,7 +590,24 @@ export default function AircraftLayer({
 
         }
 
-    }, [flights, aircraftMapRef, lodState]);
+
+        // REMOVE INACTIVE PREDICTION ENTRIES
+
+        predictionCache.prune(
+            aircraftMap
+        );
+
+    }, [
+
+        flights,
+
+        aircraftMapRef,
+
+        lodState,
+
+        predictionCache,
+
+    ]);
 
 
     // DISPOSE PROCEDURAL GEOMETRY
@@ -363,12 +623,28 @@ export default function AircraftLayer({
     }, [lowPolyGeometry]);
 
 
-    // RENDER LOOP
+    // CLEAR PREDICTION CACHE ON UNMOUNT
+
+    useEffect(() => {
+
+        return () => {
+
+            predictionCache.clear();
+
+        };
+
+    }, [predictionCache]);
+
+
+    // =========================================
+    // MAIN AIRCRAFT RENDER LOOP
+    // =========================================
 
     useFrame(({ camera, size }) => {
+        // Invalidate the previous sample until the selected aircraft is processed.
+        const tracking = trackingPositionRef.current;
+        tracking.icao24 = null;
 
-
-        // GET ACTIVE MESHES
 
         const detailedMesh =
             detailedMeshRef.current;
@@ -380,11 +656,17 @@ export default function AircraftLayer({
         // VALIDATE RENDERING CONTEXT
 
         if (
+
             !detailedMesh ||
+
             !lowPolyMesh ||
+
             !(camera instanceof PerspectiveCamera) ||
+
             size.height <= 0 ||
+
             size.width <= 0
+
         ) {
 
             return;
@@ -392,16 +674,10 @@ export default function AircraftLayer({
         }
 
 
-        // CPU PROFILING CONTEXT
+        // CPU PROFILING
 
         const profiler =
             aircraftCPUProfiler;
-
-
-        // BEGIN CPU FRAME PROFILING
-        //
-        // Detailed frames also initialize the
-        // rotating aircraft sampling sequence.
 
         const detailedSample =
 
@@ -415,12 +691,9 @@ export default function AircraftLayer({
         try {
 
 
-            // =========================================
+            // =====================================
             // STAGE 1 — CAMERA PREPARATION
-            // =========================================
-
-            // FRAME-LEVEL STAGE:
-            // MEASURE COMPLETELY ON DETAILED FRAMES
+            // =====================================
 
             if (detailedSample) {
 
@@ -431,28 +704,21 @@ export default function AircraftLayer({
             }
 
 
-            // CURRENT FRAME TIMESTAMP
-
             const currentTimeSeconds =
                 Date.now() / 1000;
 
-
-            // RECONCILED AIRCRAFT MAP
 
             const aircraftMap =
                 aircraftMapRef.current;
 
 
-            // UPDATE CAMERA FRUSTUM
+            // CAMERA FRUSTUM
 
             if (ENABLE_FRUSTUM_CULLING) {
 
                 updateCameraFrustum(
-
                     frustumContext,
-
                     camera
-
                 );
 
             } else {
@@ -491,6 +757,14 @@ export default function AircraftLayer({
                 camera.position.length();
 
 
+            // SELECT SIMULATION POLICY
+
+            const simulationPolicy =
+                selectSimulationPolicy(
+                    cameraDistance
+                );
+
+
             // CAMERA-DEPENDENT AIRCRAFT SIZE
 
             const zoomRatio = MathUtils.clamp(
@@ -524,8 +798,6 @@ export default function AircraftLayer({
                 );
 
 
-            // FRAME SCALING CONSTANT
-
             const pixelScaleFactor =
 
                 targetPixelSize /
@@ -542,9 +814,9 @@ export default function AircraftLayer({
             }
 
 
-            // =========================================
+            // =====================================
             // FRAME COUNTERS
-            // =========================================
+            // =====================================
 
             let detailedInstanceIndex = 0;
 
@@ -559,30 +831,43 @@ export default function AircraftLayer({
             let lodTransitionCount = 0;
 
 
-            // AIRCRAFT PROFILING INDEX
-            //
-            // Used only during detailed sampled frames.
+            // PREDICTION COUNTERS
+
+            let predictionRefreshCount = 0;
+
+            let predictionReuseCount = 0;
+
+            let exactPredictionCount = 0;
+
+            let interpolationCount = 0;
+
+
+            const refreshReasons =
+                predictionRenderStats.refreshReasons;
+
+
+            resetPredictionRefreshCounters(
+                refreshReasons
+            );
+
+
+            // ROTATING PROFILER INDEX
 
             let aircraftProfileIndex = 0;
 
 
-            // =========================================
+            // =====================================
             // PROCESS AIRCRAFT
-            // =========================================
+            // =====================================
 
             for (const aircraft of aircraftMap.values()) {
+
 
                 const flight =
                     aircraft.flight;
 
 
-                // ROTATING AIRCRAFT SAMPLING
-                //
-                // Only selected aircraft receive
-                // individual stage timing.
-                //
-                // All aircraft still receive normal
-                // rendering calculations.
+                // ROTATING AIRCRAFT PROFILING
 
                 const profileAircraft =
 
@@ -590,15 +875,13 @@ export default function AircraftLayer({
 
                     aircraftCPUProfileSampler
                         .shouldSampleAircraft(
-
                             aircraftProfileIndex++
-
                         );
 
 
-                // =====================================
+                // =================================
                 // STAGE 2 — POSITION PREDICTION
-                // =====================================
+                // =================================
 
                 if (profileAircraft) {
 
@@ -609,64 +892,81 @@ export default function AircraftLayer({
                 }
 
 
-                // ALLOCATION-FREE DEAD RECKONING
-                // AND POSITION RECONCILIATION
-
-                writeReconciledPosition(
-
-                    aircraft,
-
-                    currentTimeSeconds,
-
-                    predictedPosition
-
-                );
+                if (ENABLE_ADAPTIVE_PREDICTION) {
 
 
-                if (profileAircraft) {
+                    // GET PERSISTENT PREDICTION STATE
 
-                    profiler.endStage();
+                    const predictionState =
+                        predictionCache.getOrCreate(
+                            flight.icao24
+                        );
 
-                }
+
+                    // REFRESH AND INTERPOLATE
+
+                    const refreshReason =
+                        writeAdaptiveAircraftPosition(
+
+                            predictionContext,
+
+                            predictionState,
+
+                            aircraft,
+
+                            simulationPolicy,
+
+                            currentTimeSeconds,
+
+                            dummy.position
+
+                        );
 
 
-                // =====================================
-                // STAGE 3 — GEOGRAPHIC CONVERSION
-                // =====================================
+                    interpolationCount++;
 
-                if (profileAircraft) {
 
-                    profiler.beginStage(
-                        "geographicConversion"
+                    if (refreshReason === "none") {
+
+                        predictionReuseCount++;
+
+                    } else {
+
+                        predictionRefreshCount++;
+
+                        exactPredictionCount += 2;
+
+
+                        recordPredictionRefreshReason(
+
+                            refreshReasons,
+
+                            refreshReason
+
+                        );
+
+                    }
+
+
+                } else {
+
+
+                    // ORIGINAL EXACT PREDICTION
+
+                    writeReconciledPosition(
+
+                        aircraft,
+
+                        currentTimeSeconds,
+
+                        predictedPosition
+
                     );
 
+
+                    exactPredictionCount++;
+
                 }
-
-
-                // DISPLAY ALTITUDE
-
-                const altitude = Math.max(
-
-                    predictedPosition.altitude,
-
-                    CONFIG.minDisplayAltitudeMeters
-
-                );
-
-
-                // GEOGRAPHIC TO CARTESIAN POSITION
-
-                writeCartesianPosition(
-
-                    predictedPosition.latitude,
-
-                    predictedPosition.longitude,
-
-                    altitude,
-
-                    dummy.position
-
-                );
 
 
                 if (profileAircraft) {
@@ -676,9 +976,68 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
+                // STAGE 3 — GEOGRAPHIC CONVERSION
+                // =================================
+
+                if (!ENABLE_ADAPTIVE_PREDICTION) {
+
+
+                    if (profileAircraft) {
+
+                        profiler.beginStage(
+                            "geographicConversion"
+                        );
+
+                    }
+
+
+                    const altitude = Math.max(
+
+                        predictedPosition.altitude,
+
+                        CONFIG.minDisplayAltitudeMeters
+
+                    );
+
+
+                    writeCartesianPosition(
+
+                        predictedPosition.latitude,
+
+                        predictedPosition.longitude,
+
+                        altitude,
+
+                        dummy.position
+
+                    );
+
+
+                    if (profileAircraft) {
+
+                        profiler.endStage();
+
+                    }
+
+                }
+
+
+                // Publish the actual predicted render position before any culling.
+                if (
+                    flight.icao24 === selectedAircraftId &&
+                    Number.isFinite(dummy.position.x) &&
+                    Number.isFinite(dummy.position.y) &&
+                    Number.isFinite(dummy.position.z) &&
+                    dummy.position.lengthSq() > 0
+                ) {
+                    tracking.position.copy(dummy.position);
+                    tracking.icao24 = flight.icao24;
+                }
+
+                // =================================
                 // STAGE 4 — PROJECTION AND SCALING
-                // =====================================
+                // =================================
 
                 if (profileAircraft) {
 
@@ -688,8 +1047,6 @@ export default function AircraftLayer({
 
                 }
 
-
-                // TRANSFORM POSITION INTO CAMERA SPACE
 
                 cameraSpacePosition
 
@@ -713,8 +1070,6 @@ export default function AircraftLayer({
                 );
 
 
-                // CAMERA-DEPENDENT WORLD SCALE
-
                 const worldScale =
                     pixelScaleFactor * depth;
 
@@ -737,9 +1092,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
                 // STAGE 5 — LOD SELECTION
-                // =====================================
+                // =================================
 
                 if (profileAircraft) {
 
@@ -750,23 +1105,18 @@ export default function AircraftLayer({
                 }
 
 
-                // PREVIOUS AIRCRAFT LOD
-
                 const previousLOD =
                     lodState.get(
                         flight.icao24
                     );
 
 
-                // DEFAULT GEOMETRY
-
                 let currentLOD: AircraftLOD =
                     "detailed";
 
 
-                // SCREEN-SPACE LOD SELECTION
-
                 if (ENABLE_AIRCRAFT_LOD) {
+
 
                     const projectedSize =
                         calculateProjectedAircraftSize(
@@ -794,8 +1144,6 @@ export default function AircraftLayer({
                 }
 
 
-                // GEOMETRY-SPECIFIC BOUNDING RADIUS
-
                 const modelBoundingRadius =
 
                     currentLOD === "low"
@@ -816,9 +1164,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
                 // STAGE 6 — EARTH OCCLUSION
-                // =====================================
+                // =================================
 
                 let occluded = false;
 
@@ -856,11 +1204,6 @@ export default function AircraftLayer({
                 }
 
 
-                // REJECT OCCLUDED AIRCRAFT
-                //
-                // Always complete the active profiling
-                // stage before continuing the loop.
-
                 if (occluded) {
 
                     occlusionCulledCount++;
@@ -870,9 +1213,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
                 // STAGE 7 — FRUSTUM CULLING
-                // =====================================
+                // =================================
 
                 let insideFrustum = true;
 
@@ -910,8 +1253,6 @@ export default function AircraftLayer({
                 }
 
 
-                // REJECT AIRCRAFT OUTSIDE VIEWPORT
-
                 if (!insideFrustum) {
 
                     frustumCulledCount++;
@@ -921,9 +1262,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
                 // SHARED INSTANCE CAPACITY
-                // =====================================
+                // =================================
 
                 const renderedCount =
 
@@ -933,8 +1274,10 @@ export default function AircraftLayer({
 
 
                 if (
+
                     renderedCount >=
                     CONFIG.maxInstances
+
                 ) {
 
                     capacityCulledCount++;
@@ -944,11 +1287,10 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
-                // UPDATE PERSISTENT LOD STATE
-                // =====================================
+                // UPDATE LOD STATE
 
                 if (currentLOD !== previousLOD) {
+
 
                     lodState.set(
 
@@ -968,9 +1310,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
+                // =================================
                 // STAGE 8 — AIRCRAFT ORIENTATION
-                // =====================================
+                // =================================
 
                 if (profileAircraft) {
 
@@ -981,21 +1323,44 @@ export default function AircraftLayer({
                 }
 
 
-                // ALLOCATION-FREE ORIENTATION
+                if (ENABLE_ADAPTIVE_PREDICTION) {
 
-                updateAircraftQuaternion(
 
-                    orientationContext,
+                    // CARTESIAN ORIENTATION
 
-                    predictedPosition.latitude,
+                    writeCartesianAircraftQuaternion(
 
-                    predictedPosition.longitude,
+                        cartesianOrientationContext,
 
-                    flight.trueTrackDegrees ?? 0,
+                        dummy.position,
 
-                    dummy.quaternion
+                        flight.trueTrackDegrees ?? 0,
 
-                );
+                        dummy.quaternion
+
+                    );
+
+
+                } else {
+
+
+                    // ORIGINAL GEOGRAPHIC ORIENTATION
+
+                    updateAircraftQuaternion(
+
+                        orientationContext,
+
+                        predictedPosition.latitude,
+
+                        predictedPosition.longitude,
+
+                        flight.trueTrackDegrees ?? 0,
+
+                        dummy.quaternion
+
+                    );
+
+                }
 
 
                 if (profileAircraft) {
@@ -1005,9 +1370,9 @@ export default function AircraftLayer({
                 }
 
 
-                // =====================================
-                // STAGE 9 — MATRIX WRITING
-                // =====================================
+                // =================================
+                // STAGE 9 — MATRIX AND COLOUR WRITING
+                // =================================
 
                 if (profileAircraft) {
 
@@ -1018,20 +1383,32 @@ export default function AircraftLayer({
                 }
 
 
-                // APPLY MODEL SCALE
-
                 dummy.scale.setScalar(scale);
-
-
-                // COMPOSE TRANSFORMATION MATRIX
 
                 dummy.updateMatrix();
 
 
-                // ROUTE AIRCRAFT TO APPROPRIATE MESH
+                // DETERMINE AIRCRAFT SELECTION
+
+                const isSelected =
+
+                    flight.icao24 ===
+                    selectedAircraftId;
+
+
+                const aircraftColor =
+
+                    isSelected
+
+                        ? selectedColor
+
+                        : normalColor;
+
 
                 if (currentLOD === "low") {
 
+
+                    // WRITE INSTANCE MATRIX
 
                     lowPolyMesh.setMatrixAt(
 
@@ -1042,11 +1419,31 @@ export default function AircraftLayer({
                     );
 
 
+                    // WRITE INSTANCE COLOUR
+
+                    lowPolyMesh.setColorAt(
+
+                        lowPolyInstanceIndex,
+
+                        aircraftColor
+
+                    );
+
+
+                    // MAP INSTANCE TO FLIGHT
+
+                    lowPolyAircraftMapping.current[
+                        lowPolyInstanceIndex
+                    ] = flight;
+
+
                     lowPolyInstanceIndex++;
 
 
                 } else {
 
+
+                    // WRITE INSTANCE MATRIX
 
                     detailedMesh.setMatrixAt(
 
@@ -1055,6 +1452,24 @@ export default function AircraftLayer({
                         dummy.matrix
 
                     );
+
+
+                    // WRITE INSTANCE COLOUR
+
+                    detailedMesh.setColorAt(
+
+                        detailedInstanceIndex,
+
+                        aircraftColor
+
+                    );
+
+
+                    // MAP INSTANCE TO FLIGHT
+
+                    detailedAircraftMapping.current[
+                        detailedInstanceIndex
+                    ] = flight;
 
 
                     detailedInstanceIndex++;
@@ -1071,12 +1486,9 @@ export default function AircraftLayer({
             }
 
 
-            // =========================================
+            // =====================================
             // STAGE 10 — BUFFER SCHEDULING
-            // =========================================
-
-            // FRAME-LEVEL STAGE:
-            // MEASURE COMPLETELY ON DETAILED FRAMES
+            // =====================================
 
             if (detailedSample) {
 
@@ -1086,8 +1498,6 @@ export default function AircraftLayer({
 
             }
 
-
-            // UPDATE DETAILED INSTANCE BUFFER
 
             const detailedMatrixUploadBytes =
                 updateInstanceBuffer(
@@ -1101,8 +1511,6 @@ export default function AircraftLayer({
                 );
 
 
-            // UPDATE LOW-POLY INSTANCE BUFFER
-
             const lowPolyMatrixUploadBytes =
                 updateInstanceBuffer(
 
@@ -1115,6 +1523,83 @@ export default function AircraftLayer({
                 );
 
 
+            // =====================================
+            // SYNCHRONIZE AIRCRAFT MAPPINGS
+            // =====================================
+
+            detailedAircraftMapping.current.length =
+                detailedInstanceIndex;
+
+
+            lowPolyAircraftMapping.current.length =
+                lowPolyInstanceIndex;
+
+
+            // =====================================
+            // UPDATE INSTANCE COLOUR BUFFERS
+            // =====================================
+
+            if (
+
+                detailedMesh.instanceColor &&
+
+                detailedInstanceIndex > 0
+
+            ) {
+
+                detailedMesh.instanceColor.clearUpdateRanges();
+
+                detailedMesh.instanceColor.addUpdateRange(
+
+                    0,
+
+                    detailedInstanceIndex * 3
+
+                );
+
+                detailedMesh.instanceColor.needsUpdate =
+                    true;
+
+            }
+
+
+            if (
+
+                lowPolyMesh.instanceColor &&
+
+                lowPolyInstanceIndex > 0
+
+            ) {
+
+                lowPolyMesh.instanceColor.clearUpdateRanges();
+
+                lowPolyMesh.instanceColor.addUpdateRange(
+
+                    0,
+
+                    lowPolyInstanceIndex * 3
+
+                );
+
+                lowPolyMesh.instanceColor.needsUpdate =
+                    true;
+
+            }
+
+
+            // =====================================
+            // INVALIDATE RAYCASTING BOUNDING SPHERES
+            // =====================================
+
+            // Instance matrices change every frame.
+            // Old bounding spheres must not be reused
+            // when raycasting moving aircraft.
+
+            detailedMesh.boundingSphere = null;
+
+            lowPolyMesh.boundingSphere = null;
+
+
             if (detailedSample) {
 
                 profiler.endStage();
@@ -1122,9 +1607,9 @@ export default function AircraftLayer({
             }
 
 
-            // =========================================
-            // RENDERED AIRCRAFT STATISTICS
-            // =========================================
+            // =====================================
+            // FRAME RENDER STATISTICS
+            // =====================================
 
             const renderedAircraftCount =
 
@@ -1132,10 +1617,6 @@ export default function AircraftLayer({
 
                 lowPolyInstanceIndex;
 
-
-            // =========================================
-            // TRIANGLE STATISTICS
-            // =========================================
 
             const aircraftTriangleCount =
 
@@ -1153,10 +1634,6 @@ export default function AircraftLayer({
                 detailedTriangleCount;
 
 
-            // =========================================
-            // MATRIX BUFFER STATISTICS
-            // =========================================
-
             const matrixUploadBytes =
 
                 detailedMatrixUploadBytes +
@@ -1164,33 +1641,30 @@ export default function AircraftLayer({
                 lowPolyMatrixUploadBytes;
 
 
-            // FULL-BUFFER BASELINE
-            //
-            // Only active meshes would require
-            // subsequent full-buffer uploads.
-
             const matrixFullUploadBytes =
 
                 (
+
                     detailedInstanceIndex > 0
 
                         ? detailedMesh.instanceMatrix
                             .array.byteLength
 
                         : 0
+
                 ) +
 
                 (
+
                     lowPolyInstanceIndex > 0
 
                         ? lowPolyMesh.instanceMatrix
                             .array.byteLength
 
                         : 0
+
                 );
 
-
-            // TOTAL ALLOCATED MATRIX STORAGE
 
             const matrixAllocatedBytes =
 
@@ -1201,9 +1675,9 @@ export default function AircraftLayer({
                     .array.byteLength;
 
 
-            // =========================================
-            // PUBLISH VISIBILITY STATISTICS
-            // =========================================
+            // =====================================
+            // VISIBILITY STATISTICS
+            // =====================================
 
             aircraftRenderStats.fetchedAircraftCount =
                 aircraftMap.size;
@@ -1225,9 +1699,9 @@ export default function AircraftLayer({
                 renderedAircraftCount;
 
 
-            // =========================================
-            // PUBLISH LOD STATISTICS
-            // =========================================
+            // =====================================
+            // LOD STATISTICS
+            // =====================================
 
             aircraftRenderStats.detailedAircraftCount =
                 detailedInstanceIndex;
@@ -1256,9 +1730,9 @@ export default function AircraftLayer({
                 aircraftTriangleCount;
 
 
-            // =========================================
-            // PUBLISH MATRIX BUFFER STATISTICS
-            // =========================================
+            // =====================================
+            // MATRIX BUFFER STATISTICS
+            // =====================================
 
             aircraftRenderStats.lowPolyMatrixUploadBytes =
                 lowPolyMatrixUploadBytes;
@@ -1291,9 +1765,69 @@ export default function AircraftLayer({
                 ENABLE_PARTIAL_MATRIX_UPLOAD;
 
 
-            // =========================================
+            // =====================================
+            // ADAPTIVE PREDICTION STATISTICS
+            // =====================================
+
+            predictionRenderStats.adaptivePredictionEnabled =
+                ENABLE_ADAPTIVE_PREDICTION;
+
+
+            predictionRenderStats.simulationTier =
+
+                ENABLE_ADAPTIVE_PREDICTION
+
+                    ? simulationPolicy.tier
+
+                    : null;
+
+
+            predictionRenderStats.simulationFrequencyHz =
+
+                ENABLE_ADAPTIVE_PREDICTION
+
+                    ? simulationPolicy.frequencyHz
+
+                    : 0;
+
+
+            predictionRenderStats.simulationIntervalMs =
+
+                ENABLE_ADAPTIVE_PREDICTION
+
+                    ? simulationPolicy.intervalSeconds *
+                        1000
+
+                    : 0;
+
+
+            predictionRenderStats.processedAircraftCount =
+                aircraftMap.size;
+
+
+            predictionRenderStats.predictionCacheSize =
+                predictionCache.size;
+
+
+            predictionRenderStats.predictionRefreshCount =
+                predictionRefreshCount;
+
+
+            predictionRenderStats.predictionReuseCount =
+                predictionReuseCount;
+
+
+            predictionRenderStats.exactPredictionCount =
+                exactPredictionCount;
+
+
+            predictionRenderStats.interpolationCount =
+                interpolationCount;
+
+
+            // =====================================
             // COMPLETE CPU PROFILING
-            // =========================================
+            // =====================================
 
             if (CPU_PROFILING_ENABLED) {
 
@@ -1305,11 +1839,6 @@ export default function AircraftLayer({
         } catch (error) {
 
 
-            // RESET PROFILER AND AIRCRAFT SAMPLER
-            //
-            // Prevent incomplete profiling frames
-            // from corrupting subsequent measurements.
-
             if (CPU_PROFILING_ENABLED) {
 
                 resetAircraftCPUProfiling();
@@ -1317,13 +1846,12 @@ export default function AircraftLayer({
             }
 
 
-            // PRESERVE ORIGINAL ERROR
-
             throw error;
 
         }
 
-    });
+
+    }, AIRCRAFT_FRAME_PRIORITY);
 
 
     // =============================================
@@ -1341,19 +1869,35 @@ export default function AircraftLayer({
                 ref={detailedMeshRef}
 
                 args={[
+
                     detailedGeometry,
+
                     undefined,
+
                     CONFIG.maxInstances,
+
                 ]}
 
                 count={0}
 
                 frustumCulled={false}
 
+                onClick={(event) =>
+
+                    handleAircraftClick(
+
+                        event,
+
+                        detailedAircraftMapping.current
+
+                    )
+
+                }
+
             >
 
                 <meshBasicMaterial
-                    color={CONFIG.color}
+                    color="#ffffff"
                 />
 
             </instancedMesh>
@@ -1366,19 +1910,35 @@ export default function AircraftLayer({
                 ref={lowPolyMeshRef}
 
                 args={[
+
                     lowPolyGeometry,
+
                     undefined,
+
                     CONFIG.maxInstances,
+
                 ]}
 
                 count={0}
 
                 frustumCulled={false}
 
+                onClick={(event) =>
+
+                    handleAircraftClick(
+
+                        event,
+
+                        lowPolyAircraftMapping.current
+
+                    )
+
+                }
+
             >
 
                 <meshBasicMaterial
-                    color={CONFIG.color}
+                    color="#ffffff"
                 />
 
             </instancedMesh>

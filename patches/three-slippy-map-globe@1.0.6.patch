@@ -1,0 +1,104 @@
+diff --git a/dist/three-slippy-map-globe.js b/dist/three-slippy-map-globe.js
+index 49b1d6c182b7e167bcfcd35e34c29d55a2cb6a02..050fb2e01056b57cf722cb9687ab1c3647f8ed36 100644
+--- a/dist/three-slippy-map-globe.js
++++ b/dist/three-slippy-map-globe.js
+@@ -271,7 +271,7 @@
+ 
+     // If the octree has no extent, initialize them.
+     // Integer extent are necessary so that if we later double the extent,
+-    // the existing octant boundaries don’t change due to floating point error!
++    // the existing octant boundaries donâ€™t change due to floating point error!
+     if (isNaN(x0)) {
+       x1 = (x0 = Math.floor(x)) + 1;
+       y1 = (y0 = Math.floor(y)) + 1;
+@@ -365,7 +365,7 @@
+ 
+     while (q = octs.pop()) {
+ 
+-      // Stop searching if this octant can’t contain a closer node.
++      // Stop searching if this octant canâ€™t contain a closer node.
+       if (!(node = q.node)
+           || (x1 = q.x0) > x3
+           || (y1 = q.y0) > y3
+@@ -399,7 +399,7 @@
+         }
+       }
+ 
+-      // Visit this point. (Visiting coincident points isn’t necessary!)
++      // Visit this point. (Visiting coincident points isnâ€™t necessary!)
+       else {
+         var dx = x - +this._x.call(null, node.data),
+             dy = y - +this._y.call(null, node.data),
+@@ -726,9 +726,9 @@
+     let compare1, compare2, delta;
+ 
+     // If an accessor is specified, promote it to a comparator. In this case we
+-    // can test whether the search value is (self-) comparable. We can’t do this
+-    // for a comparator (except for specific, known comparators) because we can’t
+-    // tell if the comparator is symmetric, and an asymmetric comparator can’t be
++    // can test whether the search value is (self-) comparable. We canâ€™t do this
++    // for a comparator (except for specific, known comparators) because we canâ€™t
++    // tell if the comparator is symmetric, and an asymmetric comparator canâ€™t be
+     // used to test whether a single value is comparable.
+     if (f.length !== 2) {
+       compare1 = ascending;
+@@ -1591,7 +1591,7 @@
+   // significant digits p, where x is positive and p is in [1, 21] or undefined.
+   // For example, formatDecimalParts(1.23) returns ["123", 0].
+   function formatDecimalParts(x, p) {
+-    if (!isFinite(x) || x === 0) return null; // NaN, ±Infinity, ±0
++    if (!isFinite(x) || x === 0) return null; // NaN, Â±Infinity, Â±0
+     var i = (x = p ? x.toExponential(p - 1) : x.toExponential()).indexOf("e"), coefficient = x.slice(0, i);
+ 
+     // The string returned by toExponential either has the form \d\.\d+e[-+]\d+
+@@ -1739,7 +1739,7 @@
+   }
+ 
+   var map = Array.prototype.map,
+-      prefixes = ["y","z","a","f","p","n","µ","m","","k","M","G","T","P","E","Z","Y"];
++      prefixes = ["y","z","a","f","p","n","Âµ","m","","k","M","G","T","P","E","Z","Y"];
+ 
+   function formatLocale(locale) {
+     var group = locale.grouping === undefined || locale.thousands === undefined ? identity : formatGroup(map.call(locale.grouping, Number), locale.thousands + ""),
+@@ -1748,7 +1748,7 @@
+         decimal = locale.decimal === undefined ? "." : locale.decimal + "",
+         numerals = locale.numerals === undefined ? identity : formatNumerals(map.call(locale.numerals, String)),
+         percent = locale.percent === undefined ? "%" : locale.percent + "",
+-        minus = locale.minus === undefined ? "−" : locale.minus + "",
++        minus = locale.minus === undefined ? "âˆ’" : locale.minus + "",
+         nan = locale.nan === undefined ? "NaN" : locale.nan + "";
+ 
+     function newFormat(specifier, options) {
+@@ -1820,8 +1820,8 @@
+           valuePrefix = (valueNegative ? (sign === "(" ? sign : minus) : sign === "-" || sign === "(" ? "" : sign) + valuePrefix;
+           valueSuffix = (type === "s" && !isNaN(value) && prefixExponent !== undefined ? prefixes[8 + prefixExponent / 3] : "") + valueSuffix + (valueNegative && sign === "(" ? ")" : "");
+ 
+-          // Break the formatted value into the integer “value” part that can be
+-          // grouped, and fractional or exponential “suffix” part that is not.
++          // Break the formatted value into the integer â€œvalueâ€ part that can be
++          // grouped, and fractional or exponential â€œsuffixâ€ part that is not.
+           if (maybeSuffix) {
+             i = -1, n = value.length;
+             while (++i < n) {
+@@ -2257,7 +2257,7 @@
+         });
+         if (this.tileUrl) {
+           var pov = camera.position.clone();
+-          var distToGlobeCenter = pov.distanceTo(this.getWorldPosition(new three.Vector3()));
++          var distToGlobeCenter = this.worldToLocal(pov).length();
+           var cameraDistance = (distToGlobeCenter - _classPrivateFieldGet2(_radius, this)) / _classPrivateFieldGet2(_radius, this); // in units of globe radius
+ 
+           var idx = this.thresholds.findIndex(function (t) {
+diff --git a/dist/three-slippy-map-globe.mjs b/dist/three-slippy-map-globe.mjs
+index d4a84f693c059dac4bf22ad412c52e37bf881f68..a990fec064ccef899305d8f4afd13d81d992354b 100644
+--- a/dist/three-slippy-map-globe.mjs
++++ b/dist/three-slippy-map-globe.mjs
+@@ -452,7 +452,7 @@ var ThreeSlippyMapGlobe = /*#__PURE__*/function (_Group) {
+       });
+       if (this.tileUrl) {
+         var pov = camera.position.clone();
+-        var distToGlobeCenter = pov.distanceTo(this.getWorldPosition(new Vector3()));
++        var distToGlobeCenter = this.worldToLocal(pov).length();
+         var cameraDistance = (distToGlobeCenter - _classPrivateFieldGet2(_radius, this)) / _classPrivateFieldGet2(_radius, this); // in units of globe radius
+ 
+         var idx = this.thresholds.findIndex(function (t) {

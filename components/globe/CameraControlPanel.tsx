@@ -14,9 +14,7 @@ import {
     clampCameraDistance,
 } from "@/lib/camera-control-store";
 
-import {
-    RENDER_CONFIG,
-} from "@/lib/render-config";
+import { RENDER_CONFIG } from "@/lib/render-config";
 
 
 // CONFIGURATION
@@ -29,7 +27,6 @@ const AIRCRAFT_CONFIG = RENDER_CONFIG.aircraft;
 // CAMERA CONTROL PANEL
 
 export default function CameraControlPanel() {
-
 
     // SUBSCRIBE TO ACTUAL CAMERA DISTANCE
 
@@ -65,7 +62,6 @@ export default function CameraControlPanel() {
             )
         )
     );
-
 
     const targetPixelSize =
 
@@ -193,7 +189,6 @@ export default function CameraControlPanel() {
 
                 </div>
 
-
                 <svg
                     width="16"
                     height="16"
@@ -257,15 +252,20 @@ export default function CameraControlPanel() {
                         <input
                             type="range"
                             aria-label="Camera distance slider"
+
                             min={CAMERA_CONFIG.minDistance}
                             max={CAMERA_CONFIG.maxDistance}
+
                             step={0.001}
+
                             value={distance}
+
                             onChange={(event) =>
                                 applyDistance(
                                     Number(event.target.value)
                                 )
                             }
+
                             className="
                                 w-full cursor-pointer
                                 accent-cyan-400
@@ -303,17 +303,23 @@ export default function CameraControlPanel() {
                         <input
                             type="number"
                             aria-label="Exact camera distance"
+
                             min={CAMERA_CONFIG.minDistance}
                             max={CAMERA_CONFIG.maxDistance}
+
                             step={0.001}
+
                             required
+
                             value={
                                 draft ??
                                 distance.toFixed(3)
                             }
+
                             onChange={(event) =>
                                 setDraft(event.target.value)
                             }
+
                             onKeyDown={(event) => {
 
                                 if (event.key === "Escape") {
@@ -323,6 +329,7 @@ export default function CameraControlPanel() {
                                 }
 
                             }}
+
                             className="
                                 min-w-0 flex-1 rounded-md
                                 border border-slate-700
@@ -357,9 +364,13 @@ export default function CameraControlPanel() {
 
                         <button
                             type="button"
+
                             onClick={() =>
-                                applyDistance(5.4)
+                                applyDistance(
+                                    CAMERA_CONFIG.minDistance
+                                )
                             }
+
                             className="
                                 rounded-md
                                 border border-slate-700
@@ -372,9 +383,11 @@ export default function CameraControlPanel() {
 
                         <button
                             type="button"
+
                             onClick={() =>
                                 applyDistance(10)
                             }
+
                             className="
                                 rounded-md
                                 border border-slate-700
@@ -387,9 +400,13 @@ export default function CameraControlPanel() {
 
                         <button
                             type="button"
+
                             onClick={() =>
-                                applyDistance(22)
+                                applyDistance(
+                                    CAMERA_CONFIG.maxDistance
+                                )
                             }
+
                             className="
                                 rounded-md
                                 border border-slate-700
